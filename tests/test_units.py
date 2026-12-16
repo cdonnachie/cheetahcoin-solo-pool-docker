@@ -468,6 +468,17 @@ class ActiveTime(unittest.TestCase):
         self.assertEqual(w2.up_since, t + 5400)
 
 
+class Earned(unittest.TestCase):
+    def test_counts_only_blocks_on_the_chain(self):
+        stats = Stats(os.path.join(tempfile.mkdtemp(), "pool.json"))
+        w = stats.worker(ADDR + ".rig", ADDR)
+        for status in ("pending", "pending", "stale", "rejected"):
+            stats.block(w, 1, "00", 100, status, None)
+        stats.blocks[-1]["status"] = "mature"  # newest first: the last is the first pending
+        stats.blocks.append({**stats.blocks[-1], "status": "orphaned"})
+        self.assertEqual(stats.summary(time.time())["earned"], {"pending": 100, "mature": 100})
+
+
 class HistoryTests(unittest.TestCase):
     def test_series_and_reload(self):
         from chtapool.history import History

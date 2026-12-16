@@ -117,7 +117,12 @@
     $('ttf-note').textContent = ttf ? 'on average, at this hashrate' : 'once a miner is connected';
     const onChain = s.blocks.filter((b) => b.status === 'pending' || b.status === 'mature');
     $('found').textContent = fmtInt(s.blocksFound ?? onChain.length);
-    $('found-note').textContent = onChain.length ? `last ${fmtAgo(onChain[0].time)}` : 'none yet';
+    const earned = s.earned || { pending: 0, mature: 0 };
+    const earnedAll = earned.pending + earned.mature;
+    $('found-note').textContent = onChain.length ? `${fmtChta(earnedAll)} · last ${fmtAgo(onChain[0].time)}` : 'none yet';
+    $('found-note').title = onChain.length ? `${fmtChta(earned.mature)} mature, ${fmtChta(earned.pending)} confirming` : '';
+    $('earned').textContent = earnedAll
+      ? `Earned ${fmtChta(earnedAll)}: ${fmtChta(earned.mature)} mature, ${fmtChta(earned.pending)} confirming. ` : '';
 
     $('height').textContent = fmtInt(s.height);
     $('difficulty').textContent = fmtDiff(s.difficulty);

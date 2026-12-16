@@ -178,5 +178,6 @@ class Stats:
             # The list is cut to the latest 50; the count covers every block on the chain
             "blocks": self.blocks[:50],
             "blocksFound": sum(b["status"] in ("pending", "mature") for b in self.blocks),
+            "earned": {s: sum(b["value"] for b in self.blocks if b["status"] == s) for s in ("pending", "mature")},
             "started": int(self.started),
         }
