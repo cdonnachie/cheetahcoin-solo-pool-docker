@@ -10,6 +10,7 @@ or the pool uses the node's curtime and bits as they are."""
 import asyncio
 import logging
 import time
+from collections import deque
 from dataclasses import dataclass, field
 
 from . import consensus as c
@@ -28,6 +29,24 @@ CHAIN_PARAMS = {
 }
 # Nodes refuse a block timestamped more than 30 s ahead of their clock
 FUTURE_LIMIT = 30
+
+# Tip checks: once a second normally, ten times a second in a burst. After a retarget from a
+# cheetah block the difficulty falls to 1 and blocks come about every second; any miner finds
+# one in milliseconds, so the race is who starts on the new tip first.
+SLOW_POLL = 1.0
+FAST_POLL = 0.1
+BURST_TIPS = 4  # tip changes looked at
+BURST_GAP = 20  # average seconds between them that makes a burst
+INFO_EVERY = 5  # seconds between getblockchaininfo calls while the tip stands still
+
+
+def in_burst(tip_times, now: float) -> bool:
+    """Whether the last BURST_TIPS tip changes came on average under BURST_GAP s apart,
+    the latest within 2 * BURST_GAP of now."""
+    if len(tip_times) < BURST_TIPS:
+        return False
+    recent = list(tip_times)[-BURST_TIPS:]
+    return (recent[-1] - recent[0]) / (BURST_TIPS - 1) < BURST_GAP and now - recent[-1] < 2 * BURST_GAP
 
 
 @dataclass
@@ -203,15 +222,27 @@ class Templates:
             await listener(job)
 
     async def run(self):
-        """Keeps a current job: a new one at each new block (checked every second), the moment
-        the cheetah rule applies, each ntime_roll seconds for new transactions, and when asked."""
+        """Keeps a current job: a new one at each new block (checked every second, or every
+        FAST_POLL in a burst), the moment the cheetah rule applies, each ntime_roll seconds for
+        new transactions, and when asked."""
         last_job_at = 0.0
+        last_info_at = 0.0
+        best_seen = None
+        tip_times = deque(maxlen=BURST_TIPS)
+        burst = False
         while True:
             try:
-                info = await self.rpc.call("getblockchaininfo")
-                self.chain = info
-                best = info["bestblockhash"]
+                best = await self.rpc.call("getbestblockhash")
                 now = time.time()
+                if best != best_seen:
+                    if best_seen is not None:
+                        tip_times.append(now)
+                    best_seen = best
+                    last_info_at = 0.0
+                if now - last_info_at >= INFO_EVERY:
+                    self.chain = await self.rpc.call("getblockchaininfo")
+                    last_info_at = now
+                info = self.chain
                 cur = self.current
                 # This node's getblockchaininfo has no initialblockdownload; getblocktemplate
                 # refuses while it is downloading, which lands below as an RpcError
@@ -232,7 +263,12 @@ class Templates:
                 log.exception("Template update failed")
                 self.error = "Block templates cannot be built; the log says why."
                 await asyncio.sleep(4)
-            wait = 1.0
+            if in_burst(tip_times, time.time()) != burst:
+                burst = not burst
+                log.info("Blocks are coming every few seconds: checking the tip every %.1f s" if burst
+                         else "Blocks have slowed: checking the tip every %.0f s",
+                         FAST_POLL if burst else SLOW_POLL)
+            wait = FAST_POLL if burst else SLOW_POLL
             if self.current and self.current.change_at:
                 wait = max(0.05, min(wait, self.current.change_at - time.time()))
             try:

@@ -12,7 +12,7 @@ from chtapool import difficulty as d  # noqa: E402
 from chtapool.settings import Settings  # noqa: E402
 from chtapool.stats import Stats  # noqa: E402
 from chtapool.stratum import Session, StratumError, StratumServer  # noqa: E402
-from chtapool.template import CHAIN_PARAMS, Job, Templates  # noqa: E402
+from chtapool.template import CHAIN_PARAMS, Job, Templates, in_burst  # noqa: E402
 
 
 def naive_root(leaves):
@@ -352,6 +352,13 @@ class Tips(unittest.TestCase):
         self.assertEqual(tip.time, T + 2700)
         self.assertEqual(tip.time_two_back, T + 2100)
         self.assertEqual(tip.height, 5_300_009)
+
+    def test_burst(self):
+        self.assertFalse(in_burst([100, 101, 102], 103))  # too few tips yet
+        self.assertTrue(in_burst([100, 101, 102, 103], 104))
+        self.assertFalse(in_burst([100, 101, 102, 103], 150))  # stopped
+        self.assertFalse(in_burst([0, 120, 240, 360], 361))  # ordinary spacing
+        self.assertTrue(in_burst([0, 120, 240, 360, 365, 370, 375], 376))  # older tips ignored
 
 
 class EarlyCheetah(unittest.TestCase):
