@@ -38,6 +38,9 @@
     if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
     return `${Math.floor(s / 86400)} d ago`;
   }
+  // Share counts in full up to a million, then short ("1.58 M"), with the full count on hover
+  const fmtCount = (n) => (n >= 1e6 ? fmtUnits(n, ['', 'k', 'M', 'G', 'T'], 1000) : fmtInt(n));
+  const countTitle = (n, since) => (n >= 1e6 ? `${fmtInt(n)}. ${since}` : since);
   // How long since unix, in its two largest units: "45 min", "3 h 12 min", "2 d 4 h"
   function fmtFor(unix) {
     if (!unix) return '–';
@@ -106,7 +109,7 @@
     $('hashrate').textContent = fmtHash(s.hashrate);
     $('workers').textContent = fmtInt(online.length);
     const total = s.accepted + s.rejected;
-    $('shares').textContent = total ? `${fmtInt(s.accepted)} shares · ${((s.rejected / total) * 100).toFixed(1)}% rejected` : 'no shares yet';
+    $('shares').textContent = total ? `${fmtCount(s.accepted)} shares · ${((s.rejected / total) * 100).toFixed(1)}% rejected` : 'no shares yet';
     // Hashes for a block at the normal difficulty. Cheetah blocks, after 4 minutes without a
     // block, need almost none: they go to whoever is first.
     const ttf = s.hashrate > 0 && s.difficulty ? (s.difficulty * 4294967296) / s.hashrate : null;
@@ -149,8 +152,8 @@
           ? `Connected since ${new Date(w.activeSince * 1000).toLocaleString()}` : ''),
         cell(fmtHash(w.hashrate), 'num'),
         cell(fmtDiff(w.difficulty), 'num mono'),
-        cell(fmtInt(w.accepted), 'num', totalsSince),
-        cell(fmtInt(w.rejected), 'num', totalsSince),
+        cell(fmtCount(w.accepted), 'num', countTitle(w.accepted, totalsSince)),
+        cell(fmtCount(w.rejected), 'num', countTitle(w.rejected, totalsSince)),
         cell(fmtDiff(w.best), 'num mono', totalsSince),
         cell(fmtAgo(w.lastShare), 'num'),
       );
