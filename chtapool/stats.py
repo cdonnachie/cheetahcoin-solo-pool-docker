@@ -9,6 +9,8 @@ from collections import deque
 log = logging.getLogger("stats")
 
 HASHRATE_WINDOW = 600  # seconds of shares behind the hashrate shown
+# A miner back within this many seconds (a Wi-Fi drop, a pool restart) keeps its active time
+RECONNECT_GRACE = 300
 MATURITY = 100  # confirmations before a coinbase can be spent
 
 
@@ -22,6 +24,7 @@ class Worker:
         self.last_share = 0.0
         self.first_seen = time.time()
         self.active_since = time.time()  # start of the current run of connections
+        self.up_since = self.active_since  # the same, but across short gaps; shown as "Active"
         self.connections = 0
         self.disconnected_at = 0.0
         self.window: deque = deque()  # (time, assigned difficulty) of accepted shares
@@ -33,6 +36,13 @@ class Worker:
         if span < 30 or not self.window:
             return 0.0
         return sum(d for _, d in self.window) * 2**32 / span
+
+    def connected(self, now: float):
+        if self.connections == 0:
+            self.active_since = now
+            if not self.disconnected_at or now - self.disconnected_at > RECONNECT_GRACE:
+                self.up_since = now
+        self.connections += 1
 
 
 class Stats:
@@ -59,6 +69,7 @@ class Stats:
                 w.software, w.accepted, w.rejected, w.best = d.get("software", ""), d.get("accepted", 0), d.get("rejected", 0), d.get("best", 0.0)
                 w.first_seen, w.last_share = d.get("firstSeen", w.first_seen), d.get("lastShare", 0.0)
                 w.disconnected_at = d.get("disconnectedAt") or d.get("savedAt") or time.time()
+                w.up_since = d.get("upSince", w.up_since)
                 self.workers[w.name] = w
         except FileNotFoundError:
             pass
@@ -74,7 +85,7 @@ class Stats:
                            "best_ever": self.best_ever, "workers": [{
                                "name": w.name, "address": w.address, "software": w.software, "accepted": w.accepted,
                                "rejected": w.rejected, "best": w.best, "firstSeen": w.first_seen, "lastShare": w.last_share,
-                               "disconnectedAt": w.disconnected_at or None, "savedAt": now,
+                               "disconnectedAt": w.disconnected_at or None, "savedAt": now, "upSince": w.up_since,
                            } for w in self.workers.values() if w.connections or now - w.disconnected_at < 7 * 86400]}, f)
             os.replace(tmp, self.path)
         except OSError as e:
@@ -154,6 +165,7 @@ class Stats:
             "hashrate": w.hashrate(now), "accepted": w.accepted, "rejected": w.rejected, "best": w.best,
             "lastShare": int(w.last_share) or None, "since": int(w.first_seen), "online": w.connections > 0,
             "disconnectedAt": int(w.disconnected_at) or None,
+            "activeSince": int(w.up_since) if w.connections > 0 else None,
         }
         return {
             "workers": [row(w) for w in sorted(live, key=lambda w: w.name)]

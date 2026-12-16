@@ -183,9 +183,7 @@ class Session:
         self.script = script
         self.worker = self.pool.stats.worker(name[:80], address)
         self.worker.software = self.software
-        if self.worker.connections == 0:
-            self.worker.active_since = time.time()
-        self.worker.connections += 1
+        self.worker.connected(time.time())
         # "d=512" in the password asks for a starting difficulty
         start = self.pool.settings.start_difficulty()
         for part in str(password).split(","):

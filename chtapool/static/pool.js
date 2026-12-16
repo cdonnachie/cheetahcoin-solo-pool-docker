@@ -38,6 +38,15 @@
     if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
     return `${Math.floor(s / 86400)} d ago`;
   }
+  // How long since unix, in its two largest units: "45 min", "3 h 12 min", "2 d 4 h"
+  function fmtFor(unix) {
+    if (!unix) return '–';
+    const s = Math.max(0, Math.round(Date.now() / 1000 - unix));
+    const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+    if (d) return `${d} d ${h} h`;
+    if (h) return `${h} h ${m} min`;
+    return m ? `${m} min` : `${s} s`;
+  }
   function cell(text, cls, title) {
     const td = document.createElement('td');
     td.textContent = text;
@@ -133,6 +142,8 @@
       tr.append(
         who,
         cell(w.online ? (w.software || 'Unknown') : `Offline ${fmtAgo(w.disconnectedAt)}`, 'small'),
+        cell(w.online ? fmtFor(w.activeSince) : '–', 'num', w.activeSince
+          ? `Connected since ${new Date(w.activeSince * 1000).toLocaleString()}` : ''),
         cell(fmtHash(w.hashrate), 'num'),
         cell(fmtDiff(w.difficulty), 'num mono'),
         cell(fmtInt(w.accepted), 'num'),

@@ -3,6 +3,7 @@ import asyncio
 import os
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -434,6 +435,37 @@ class Inconclusive(unittest.TestCase):
     def test_elsewhere_is_stale(self):
         status, _ = self.run_block("ff" * 32)
         self.assertEqual(status, "stale")
+
+
+class ActiveTime(unittest.TestCase):
+    def test_reconnects_and_restarts(self):
+        path = os.path.join(tempfile.mkdtemp(), "pool.json")
+        stats = Stats(path)
+        t = time.time() - 10000
+        w = stats.worker(ADDR + ".rig", ADDR)
+        w.connected(t)
+        self.assertEqual(w.up_since, t)
+        # Dropped and back within the grace: still active since t
+        w.connections, w.disconnected_at = 0, t + 4000
+        w.connected(t + 4200)
+        self.assertEqual(w.up_since, t)
+        self.assertEqual(w.active_since, t + 4200)  # the hashrate's own span starts again
+        # A second connection while one is open changes nothing
+        w.connected(t + 4300)
+        self.assertEqual((w.up_since, w.connections), (t, 2))
+        self.assertEqual(stats.summary(t + 4300)["workers"][0]["activeSince"], int(t))
+        # Away longer than the grace: starts again
+        w.connections, w.disconnected_at = 0, t + 5000
+        w.connected(t + 5400)
+        self.assertEqual(w.up_since, t + 5400)
+        # A pool restart keeps it; the summary shows it only while connected
+        w.connections, w.disconnected_at = 0, time.time() - 60
+        self.assertIsNone(stats.summary(time.time())["workers"][0]["activeSince"])
+        stats.save()
+        w2 = Stats(path).workers[w.name]
+        self.assertEqual(w2.up_since, t + 5400)
+        w2.connected(time.time())
+        self.assertEqual(w2.up_since, t + 5400)
 
 
 class HistoryTests(unittest.TestCase):
