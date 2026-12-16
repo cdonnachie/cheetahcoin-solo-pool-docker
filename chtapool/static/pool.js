@@ -124,6 +124,10 @@
     $('job-kind').textContent = s.jobKind === 'cheetah'
       ? `cheetah, difficulty ${fmtDiff(s.jobDifficulty)}`
       : s.jobKind ? 'normal' : '–';
+    $('retarget').textContent = s.retarget == null ? '–'
+      : s.resetting ? `${fmtInt(s.retarget)}, now: reset to difficulty 1`
+        : s.retargetBlocks <= 1 ? `${fmtInt(s.retarget)}, the block being mined`
+          : `${fmtInt(s.retarget)}, in ${fmtInt(s.retargetBlocks)} blocks${s.pace ? `, about ${fmtSpan(s.retargetBlocks * s.pace)}` : ''}`;
     $('reward').textContent = fmtChta(s.reward);
     const best = s.bestSinceBlock;
     $('best-since').textContent = best ? fmtDiff(best.difficulty) : '–';

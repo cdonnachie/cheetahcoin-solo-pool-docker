@@ -42,6 +42,8 @@ class Web:
         self.trusted = trusted_proxy
         self.mining_info = {}
         self.mining_info_at = 0.0
+        self.pace = None  # seconds per block lately, for the time to the next retarget
+        self.pace_at = 0.0
         self.files = {}
         for root, _, names in os.walk(STATIC):
             for n in names:
@@ -81,6 +83,15 @@ class Web:
             except Exception:
                 pass
         job = p.templates.current
+        interval = p.templates.interval
+        if job and now - self.pace_at > 30:
+            self.pace_at = now
+            try:
+                self.pace = await self._pace(job.height - 1, interval)
+            except Exception:
+                pass
+        # The retarget block itself is the first of its period; it may be the one being mined
+        retarget = -(-job.height // interval) * interval if job else None
         summary = p.stats.summary(now)
         net_hash = self.mining_info.get("networkhashps")
         return self.json({
@@ -96,9 +107,26 @@ class Web:
             "reward": job.value if job else None,
             "transactions": len(job.txs) if job else None,
             "spacing": 120,
+            "retarget": retarget,
+            "retargetBlocks": retarget - job.height + 1 if job else None,
+            "pace": self.pace,
+            # The block being mined is a retarget, and it starts from cheetah work: difficulty 1
+            "resetting": bool(job and job.height % interval == 0 and abs(job.normal_diff - 1) < 1e-3),
             "name": p.settings.values["name"],
             **summary,
         })
+
+    async def _pace(self, tip: int, interval: int) -> float | None:
+        """Seconds per block over this retarget period so far, or the last 100 blocks early in one."""
+        start = tip - tip % interval
+        if tip - start < 20:
+            start = tip - 100
+        if start < 0 or start >= tip:
+            return None
+        rpc = self.pool.rpc
+        a = await rpc.call("getblockheader", await rpc.call("getblockhash", start))
+        b = await rpc.call("getblockheader", await rpc.call("getblockhash", tip))
+        return max(0.0, (b["time"] - a["time"]) / (tip - start))
 
     async def history(self, req):
         return self.json(self.pool.history.series(req.query.get("range", "24h")))
