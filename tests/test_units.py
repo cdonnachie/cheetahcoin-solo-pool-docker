@@ -344,6 +344,81 @@ class Tips(unittest.TestCase):
         self.assertEqual(tip.height, 5_300_009)
 
 
+class EarlyCheetah(unittest.TestCase):
+    def templates(self, early):
+        rpc = FakeChainRpc()
+        path = os.path.join(tempfile.mkdtemp(), "s.json")
+        return rpc, Templates(rpc, Settings(path, 1.0, early))
+
+    def template(self, rpc, t, now_offset):
+        tip = rpc.headers[rpc.tip]
+        tip_obj = asyncio.run(t.tip(rpc.tip))
+        curtime = tip["time"] + now_offset
+        return {"previousblockhash": rpc.tip, "curtime": curtime, "mintime": tip["time"] - 100,
+                "bits": format(d.bits_for(tip_obj, curtime), "08x"), "target": "00" * 32}, tip
+
+    def test_claims_cheetah_26_s_early(self):
+        rpc, t = self.templates(26)
+        g, tip = self.template(rpc, t, 216)
+        ntime, bits, kind, _, change = asyncio.run(t._timing(g, tip["time"] + 216))
+        self.assertEqual((ntime, kind, change), (tip["time"] + 241, "cheetah", None))
+        self.assertEqual(int(bits, 16), rpc.cheetah)
+        # One second sooner it is not yet time, and the job says when it will be
+        g, tip = self.template(rpc, t, 214)
+        ntime, _, kind, _, change = asyncio.run(t._timing(g, tip["time"] + 214))
+        self.assertEqual((ntime, kind, change), (tip["time"] + 214, "normal", tip["time"] + 215))
+
+    def test_zero_waits_for_the_clock(self):
+        rpc, t = self.templates(0)
+        g, tip = self.template(rpc, t, 230)
+        ntime, _, kind, _, change = asyncio.run(t._timing(g, tip["time"] + 230))
+        self.assertEqual((ntime, kind, change), (tip["time"] + 230, "normal", tip["time"] + 241))
+
+    def test_setting(self):
+        path = os.path.join(tempfile.mkdtemp(), "s.json")
+        self.assertEqual(Settings(path, 1.0).early_cheetah(), 26)
+        # A file saved before the setting existed keeps the default
+        with open(path, "w") as f:
+            f.write('{"name": "x", "startDifficulty": 5.0}')
+        s = Settings(path, 1.0)
+        self.assertEqual((s.values["name"], s.early_cheetah()), ("x", 26))
+        self.assertIsNone(s.save({"name": "x", "startDifficulty": 5.0, "earlyCheetah": 10}))
+        self.assertEqual(Settings(path, 1.0).early_cheetah(), 10)
+        for bad in (27, -1, 2.5, True, "10"):
+            self.assertIsNotNone(s.save({"name": "x", "startDifficulty": 5.0, "earlyCheetah": bad}), bad)
+
+
+class Inconclusive(unittest.TestCase):
+    def run_block(self, chain_hash):
+        class Rpc:
+            async def call(self, method, *params, timeout=30):
+                if method == "submitblock":
+                    return "inconclusive"
+                if method == "getblockhash":
+                    return chain_hash
+                raise AssertionError(method)
+        d_ = tempfile.mkdtemp()
+        settings = Settings(os.path.join(d_, "s.json"), 1.0)
+        stats = Stats(os.path.join(d_, "p.json"))
+        templates = Templates(Rpc(), settings)
+        pool = StratumServer(templates, stats, settings, "main", 1e-12)
+        s = Session(pool, None, FakeWriter(), b"\0\0\0\1")
+        asyncio.run(s.authorize(ADDR + ".rig", "x"))
+        job = Job(id="1", height=5300000, prev_hash="00" * 32, version=0x20000000, bits="1b0404cb", target=1,
+                  ntime=NTIME, value=1, tag=b"/t/", txs=[], branch=[], clean=True)
+        pow_le = bytes(range(32))
+        asyncio.run(pool.found_block(s, job, bytes(80), bytes(10), pow_le))
+        return stats.blocks[0]["status"], pow_le[::-1].hex()
+
+    def test_on_chain_is_pending(self):
+        status, _ = self.run_block(bytes(range(32))[::-1].hex())
+        self.assertEqual(status, "pending")
+
+    def test_elsewhere_is_stale(self):
+        status, _ = self.run_block("ff" * 32)
+        self.assertEqual(status, "stale")
+
+
 class HistoryTests(unittest.TestCase):
     def test_series_and_reload(self):
         from chtapool.history import History

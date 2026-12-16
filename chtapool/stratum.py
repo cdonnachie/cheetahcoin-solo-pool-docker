@@ -335,9 +335,16 @@ class StratumServer:
             if result is None or result == "duplicate":
                 status = "pending"
             elif result in ("inconclusive", "duplicate-inconclusive"):
-                # Valid, but another block at this height came first: it stays off the chain
-                # unless the chain later builds on it
-                status, reason = "stale", "Another block at this height came first."
+                # The node took the block but did not say whether it joined the chain; the
+                # chain at this height does
+                try:
+                    on_chain = await self.templates.rpc.call("getblockhash", job.height) == block_hash
+                except RpcError:
+                    on_chain = False
+                if on_chain:
+                    status = "pending"
+                else:
+                    status, reason = "stale", "Another block at this height came first."
             else:
                 status, reason = "rejected", str(result)
         except RpcError as e:

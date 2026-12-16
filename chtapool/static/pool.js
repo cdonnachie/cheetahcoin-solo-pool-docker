@@ -221,7 +221,8 @@
   const tag = (name) => (name.trim() ? `/cheetah-solo/${name.trim()}/` : '/cheetah-solo/');
   function changed() {
     $('tag-preview').textContent = tag($('s-name').value);
-    $('settings-save').disabled = !saved || ($('s-name').value.trim() === saved.name && Number($('s-start').value) === saved.startDifficulty);
+    $('settings-save').disabled = !saved || ($('s-name').value.trim() === saved.name && Number($('s-start').value) === saved.startDifficulty
+      && Number($('s-early').value) === saved.earlyCheetah);
   }
   async function loadSettings() {
     try {
@@ -229,12 +230,13 @@
     } catch { $('settings-msg').textContent = 'The settings cannot be read right now.'; return; }
     $('s-name').value = saved.name;
     $('s-start').value = String(saved.startDifficulty);
+    $('s-early').value = String(saved.earlyCheetah);
     changed();
   }
   $('settings-form').addEventListener('input', () => { $('settings-msg').textContent = ''; changed(); });
   $('settings-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const values = { name: $('s-name').value.trim(), startDifficulty: Number($('s-start').value) };
+    const values = { name: $('s-name').value.trim(), startDifficulty: Number($('s-start').value), earlyCheetah: Number($('s-early').value) };
     const msg = $('settings-msg');
     $('settings-save').disabled = true;
     let r;

@@ -53,11 +53,12 @@ async def main():
     pool = Pool()
     pool.network = network
     pool.rpc = Rpc(env("RPC_HOST", "127.0.0.1"), int(env("RPC_PORT", "8536")), env("RPC_USER", ""), env("RPC_PASS", ""))
-    pool.settings = Settings(os.path.join(data, "settings.json"), float(env("START_DIFFICULTY", "1024")))
+    pool.settings = Settings(os.path.join(data, "settings.json"), float(env("START_DIFFICULTY", "1024")),
+                             int(env("EARLY_CHEETAH", "26")))
     pool.history = History(os.path.join(data, "history.json"))
     pool.stats = Stats(os.path.join(data, "pool.json"), pool.history)
     pool.templates = Templates(pool.rpc, pool.settings, network, ntime_roll=int(env("NTIME_ROLL", "30")),
-                               max_txs=int(env("MAX_TXS", "25000")), early_cheetah=int(env("EARLY_CHEETAH", "0")))
+                               max_txs=int(env("MAX_TXS", "25000")))
     stratum_port = int(env("STRATUM_PORT", "54327"))
     stratum = StratumServer(pool.templates, pool.stats, pool.settings, network, float(env("MIN_DIFFICULTY", "0.001")))
     trusted = [s.strip() for s in env("TRUSTED_PROXY", "").split(",") if s.strip()]

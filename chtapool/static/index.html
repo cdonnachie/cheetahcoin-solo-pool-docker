@@ -115,7 +115,7 @@
           <tbody id="block-rows"><tr><td colspan="6" class="muted">No blocks yet. Solo mining is a lottery: a block can come any time, or not for a long while.</td></tr></tbody>
         </table>
       </div>
-      <p class="muted small blocks-note">A block's reward can be spent after 100 confirmations, about 8 hours.</p>
+      <p class="muted small blocks-note">A block's reward can be spent after 100 confirmations, about 3 hours.</p>
     </section>
 
     <section class="card panel settings" id="tab-settings" hidden>
@@ -130,11 +130,16 @@
           <input type="number" id="s-start" inputmode="decimal" step="any">
           <p class="muted small">What a newly connected miner starts at; the pool then aims for a share about every 20 seconds. 1024 gives a 1 TH/s Bitaxe a share every few seconds. A miner can ask for its own with <code>d=</code> in the password.</p>
         </div>
+        <div class="setting">
+          <label for="s-early">Early cheetah start, seconds</label>
+          <input type="number" id="s-early" inputmode="numeric" min="0" max="26" step="1">
+          <p class="muted small">Four minutes after a block, the next can be a cheetah block, which needs almost no work and goes to whoever is first. Other miners claim it early, with a timestamp up to 30 seconds ahead, which every node accepts. This sets how many seconds early the pool starts: 26 (the most) gives 4 seconds for clocks that disagree; 0 waits for the full four minutes.</p>
+        </div>
         <div class="settings-actions">
           <button type="submit" class="primary" id="settings-save" disabled>Save</button>
           <p class="small" id="settings-msg" role="status"></p>
         </div>
-        <p class="muted small">Changes apply at once: the name from the next job, the difficulty to miners that connect afterwards.</p>
+        <p class="muted small">Changes apply at once: the name and early start from the next job, the difficulty to miners that connect afterwards.</p>
       </form>
     </section>
   </main>

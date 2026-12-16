@@ -82,18 +82,13 @@ class Job:
 
 
 class Templates:
-    def __init__(self, rpc, settings, network: str = "main", ntime_roll: int = 120, max_txs: int = 25000,
-                 early_cheetah: int = 0):
+    def __init__(self, rpc, settings, network: str = "main", ntime_roll: int = 120, max_txs: int = 25000):
         self.rpc = rpc
         self.settings = settings
         self.network = network
         self.interval, self.spacing, self.pow_limit = CHAIN_PARAMS[network]
         self.ntime_roll = ntime_roll
         self.max_txs = max_txs
-        # How many seconds before the clock reaches the cheetah rule a job may claim it, with
-        # its timestamp that far ahead. A node with a slow clock turns such a block away, so
-        # it is off unless asked for, and kept well inside the 30 s nodes allow.
-        self.early_cheetah = max(0, min(early_cheetah, FUTURE_LIMIT - 10))
         self.jobs: dict[str, Job] = {}
         self.current: Job | None = None
         self.counter = 0
@@ -145,15 +140,18 @@ class Templates:
             # The check against the node: the same rules on the node's own time
             if format(d.bits_for(tip, t["curtime"]), "08x") != node_bits:
                 raise d.UnknownEra(f"computed bits for {t['curtime']} differ from the node's {node_bits}")
+            # Cheetah work goes to whoever is first, and other miners claim it before the clock
+            # reaches it, with a timestamp up to 30 s ahead (all nodes accept). So may we.
+            early = max(0, min(self.settings.early_cheetah(), FUTURE_LIMIT - 4))
             latest = 0
             boundary = d.next_change(tip, now)
-            if boundary is not None and self.early_cheetah and now >= boundary - self.early_cheetah:
+            if boundary is not None and early and now >= boundary - early:
                 latest = boundary
             ntime = d.choose_ntime(tip, now, t["mintime"], latest)
             bits = d.bits_for(tip, ntime)
             change = d.next_change(tip, ntime)
             if change is not None:
-                change -= self.early_cheetah
+                change -= early
             return (ntime, format(bits, "08x"), d.kind(tip, bits),
                     d.compact_to_int(tip.last_normal_bits), change)
         except d.UnknownEra as e:

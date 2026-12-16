@@ -14,13 +14,13 @@ So a header's bits are right only for its own timestamp. The pool:
 
 - gives each job one ntime, with the bits worked out for it, and refuses a share whose ntime was changed (version rolling is fine);
 - picks that ntime to avoid spike seconds, stepping back a second or two when the current one is a spike;
-- sends a new, clean job the second the cheetah rule applies, without waiting for the node;
+- claims cheetah difficulty early: from 215 seconds after the previous block, a job carries the timestamp of the 241st second, 26 seconds ahead of the clock, as other Cheetahcoin pools do. Nodes accept a block up to 30 seconds in their future, so this leaves 4 seconds for clocks that disagree. The Settings tab sets how early, from 0 (wait for the clock) to 26;
+- sends a new, clean job the second cheetah difficulty can be claimed, without waiting for the node;
 - while a job has cheetah difficulty, gives each miner a share difficulty 200 times below its usual one (but not below the network's), so a block-winning hash reaches the pool within moments instead of being held back;
-- submits one block per height: on cheetah work several miners can find one at once, and only the first can join the chain.
+- submits one block per height: on cheetah work several miners can find one at once, and only the first can join the chain;
+- when the node answers a block with "inconclusive", looks at the chain at that height to tell whether the block joined it.
 
 Every template is checked against the node: the bits the pool computes for the node's own `curtime` must be the node's bits, or the pool uses the node's time and bits as they are and logs why. `tests/proposal_check.py` goes further, running the pool's jobs past the node's `getblocktemplate` proposal mode, which checks everything but proof of work.
-
-`EARLY_CHEETAH` lets a job claim cheetah difficulty up to 20 seconds before the clock reaches it, with a timestamp that far ahead. Nodes accept blocks up to 30 seconds in the future, but a peer with a slow clock turns such a block away, so it is off by default.
 
 Otherwise:
 
@@ -50,11 +50,11 @@ Point miners at `stratum+tcp://HOST:54327` with the username `CHTA_ADDRESS.worke
 | `START_DIFFICULTY` | `1024` | Starting difficulty until one is set on the page |
 | `MIN_DIFFICULTY` | `0.001` | Lowest difficulty vardiff goes to |
 | `NTIME_ROLL` | `30` | Seconds between new jobs within a block, for new transactions and time |
-| `EARLY_CHEETAH` | `0` | Seconds, up to 20, by which a job may claim cheetah difficulty early (see above) |
+| `EARLY_CHEETAH` | `26` | Seconds, up to 26, by which a job claims cheetah difficulty early, until one is set on the page (see above) |
 | `MAX_TXS` | `25000` | Most transactions in a job; the rest, and their fees, wait for the next block |
 | `TRUSTED_PROXY` | none | Where the proxy in front of the page connects from (host names, or `gateway` for the container's default gateway); only requests from it may change settings |
 
-The page has no login of its own. Run it behind one (umbrelOS puts its login in front of every app) or only on a network you trust. The Settings tab sets the name written into each block's coinbase (`/cheetah-solo/NAME/`) and the starting difficulty; changes apply without a restart.
+The page has no login of its own. Run it behind one (umbrelOS puts its login in front of every app) or only on a network you trust. The Settings tab sets the name written into each block's coinbase (`/cheetah-solo/NAME/`), the starting difficulty and how early cheetah work starts; changes apply without a restart.
 
 ## Testing
 
