@@ -139,6 +139,9 @@
       addr.className = 'addr mono small muted';
       addr.textContent = w.address;
       who.append(strong, addr);
+      const totalsSince = w.since
+        ? `Since the pool first saw this worker, ${new Date(w.since * 1000).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`
+        : '';
       tr.append(
         who,
         cell(w.online ? (w.software || 'Unknown') : `Offline ${fmtAgo(w.disconnectedAt)}`, 'small'),
@@ -146,9 +149,9 @@
           ? `Connected since ${new Date(w.activeSince * 1000).toLocaleString()}` : ''),
         cell(fmtHash(w.hashrate), 'num'),
         cell(fmtDiff(w.difficulty), 'num mono'),
-        cell(fmtInt(w.accepted), 'num'),
-        cell(fmtInt(w.rejected), 'num'),
-        cell(fmtDiff(w.best), 'num mono'),
+        cell(fmtInt(w.accepted), 'num', totalsSince),
+        cell(fmtInt(w.rejected), 'num', totalsSince),
+        cell(fmtDiff(w.best), 'num mono', totalsSince),
         cell(fmtAgo(w.lastShare), 'num'),
       );
       return tr;
