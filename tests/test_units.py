@@ -307,6 +307,16 @@ class Shares(unittest.TestCase):
         asyncio.run(s.send_job(normal))
         self.assertIsNone(s.sprint)
         self.assertEqual(s.assigned(normal), 4000.0)
+        # The normal difficulty itself falls to single figures for hours: a sprint too, and the
+        # usual difficulty is still there when it rises
+        low = self.job("3", target=c.DIFF1 // 4)
+        asyncio.run(s.send_job(low))
+        self.assertEqual(s.assigned(low), 20.0)
+        self.assertEqual(s.vardiff.difficulty, 4000.0)
+        asyncio.run(s.keepalive())
+        self.assertEqual(s.vardiff.difficulty, 4000.0)
+        asyncio.run(s.send_job(normal))
+        self.assertEqual((s.sprint, s.assigned(normal)), (None, 4000.0))
 
 
 class FakeChainRpc:

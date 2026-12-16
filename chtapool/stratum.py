@@ -3,9 +3,12 @@
 
 Two things differ from a Bitcoin pool, both from Cheetahcoin's time-dependent difficulty:
   * a job's bits hold only for its ntime, so a share with another ntime is refused;
-  * while a job has cheetah difficulty, the first hash under its target takes the block, so
-    each miner is given a low share difficulty ("sprint") until the next job, instead of one
-    that would hold back a block-winning hash for seconds."""
+  * a job's difficulty can be far below a miner's usual share difficulty: cheetah work, and
+    the normal difficulty itself when it has fallen to single figures, as it does for hours at a
+    time. Then the first hash under the job's target takes the block, so the miner is given a
+    low share difficulty ("sprint") for that job, rather than one that would hold back a
+    block-winning hash for seconds or flood the pool with shares. Its usual difficulty is kept
+    for when the job is harder again."""
 import asyncio
 import json
 import logging
@@ -41,7 +44,7 @@ class Session:
         self.script: bytes | None = None
         self.worker = None
         self.vardiff: VarDiff | None = None
-        self.sprint: float | None = None  # share difficulty while a cheetah job is current
+        self.sprint: float | None = None  # share difficulty while the current job is easy
         self.version_mask = 0
         self.software = ""
         self.submitted: deque = deque(maxlen=500)
@@ -65,28 +68,28 @@ class Session:
         self.worker.difficulty = diff
         await self.notify("mining.set_difficulty", [diff])
 
+    def easy(self, job) -> bool:
+        """Whether a block on this job needs less than the miner's usual share difficulty."""
+        return job.network_diff * 0.9 < self.vardiff.difficulty
+
     def assigned(self, job) -> float:
         """The share difficulty this connection works to on this job."""
-        if job.kind == "cheetah" and self.sprint is not None:
+        if self.sprint is not None and self.easy(job):
             return self.sprint
         return self.vardiff.difficulty
 
     async def send_job(self, job):
         if self.script is None:
             return
-        if job.kind == "cheetah":
+        if self.easy(job):
             vd = self.vardiff.difficulty
-            sprint = min(vd, max(job.network_diff * 0.9, vd / SPRINT_DIVISOR))
+            sprint = max(job.network_diff * 0.9, vd / SPRINT_DIVISOR)
             if sprint != self.sprint:
                 self.sprint = sprint
                 await self.set_difficulty(sprint)
-        else:
-            if self.sprint is not None:
-                self.sprint = None
-                await self.set_difficulty(self.vardiff.difficulty)
-            capped = self.vardiff.cap(job.network_diff)
-            if capped:
-                await self.set_difficulty(capped)
+        elif self.sprint is not None:
+            self.sprint = None
+            await self.set_difficulty(self.vardiff.difficulty)
         await self.notify("mining.notify", job.notify_params(self.script))
         self.last_activity = time.time()
 
@@ -206,8 +209,9 @@ class Session:
         """Lowers the difficulty of a miner that has gone quiet, and keeps the line busy."""
         if self.vardiff is None:
             return
-        lowered = self.vardiff.idle_check()
-        if lowered and self.sprint is None:
+        # Sprint shares do not reach vardiff, so its silence then is not a stalled miner
+        lowered = self.vardiff.idle_check() if self.sprint is None else None
+        if lowered:
             await self.set_difficulty(lowered)
         elif time.time() - self.last_activity > 45:
             await self.set_difficulty(self.sprint if self.sprint is not None else self.vardiff.difficulty)
@@ -267,7 +271,7 @@ class Session:
         self.pool.stats.share(self.worker, assigned, share_diff, True, job.height, job.normal_diff)
         if is_block:
             await self.pool.found_block(self, job, header, coinbase, h)
-        if job.kind != "cheetah":
+        if not self.easy(job):
             changed = self.vardiff.record()
             if changed and self.sprint is None:
                 await self.set_difficulty(changed)

@@ -44,12 +44,6 @@ class VarDiff:
             return self._set(self.difficulty * self.idle_drop, now)
         return None
 
-    def cap(self, network_diff: float) -> float | None:
-        """A share above the network difficulty would be a block anyway; stay below it."""
-        if network_diff and self.difficulty > network_diff * 0.9:
-            return self._set(network_diff * 0.9, time.time(), force=True)
-        return None
-
     def _set(self, value: float, now: float, force: bool = False) -> float | None:
         value = min(max(value, self.min), self.max)
         if not force and abs(value - self.difficulty) / self.difficulty < 0.05:

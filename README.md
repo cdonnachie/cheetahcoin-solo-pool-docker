@@ -16,7 +16,7 @@ So a header's bits are right only for its own timestamp. The pool:
 - picks that ntime to avoid spike seconds, stepping back a second or two when the current one is a spike;
 - claims cheetah difficulty early: from 215 seconds after the previous block, a job carries the timestamp of the 241st second, 26 seconds ahead of the clock, as other Cheetahcoin pools do. Nodes accept a block up to 30 seconds in their future, so this leaves 4 seconds for clocks that disagree. The Settings tab sets how early, from 0 (wait for the clock) to 26;
 - sends a new, clean job the second cheetah difficulty can be claimed, without waiting for the node;
-- while a job has cheetah difficulty, gives each miner a share difficulty 200 times below its usual one (but not below the network's), so a block-winning hash reaches the pool within moments instead of being held back;
+- while a job's difficulty is below a miner's usual share difficulty (cheetah work, and the normal difficulty itself, which on mainnet falls to single figures for hours at a time), gives that miner a share difficulty 200 times below its usual one (but not below the job's), so a block-winning hash reaches the pool within moments instead of being held back, and keeps its usual difficulty for when jobs are harder again;
 - submits one block per height: on cheetah work several miners can find one at once, and only the first can join the chain;
 - when the node answers a block with "inconclusive", looks at the chain at that height to tell whether the block joined it.
 
