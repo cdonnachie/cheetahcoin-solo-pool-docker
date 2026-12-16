@@ -45,6 +45,17 @@
     if (title) td.title = title;
     return td;
   }
+  const EXPLORER_BLOCK = 'http://chtaexplorer.mooo.com:3002/block/';
+  function linkCell(text, cls, href) {
+    const td = cell('', cls, text);
+    const a = document.createElement('a');
+    a.href = href;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.textContent = text;
+    td.append(a);
+    return td;
+  }
   // For pool-charts.js
   window.poolFmt = { fmtInt, fmtHash, fmtDiff };
 
@@ -138,6 +149,7 @@
     const brows = s.blocks.map((b) => {
       const tr = document.createElement('tr');
       const [label, kind] = STATUS[b.status] || [b.status, 'wait'];
+      const onChain = b.status === 'pending' || b.status === 'mature';
       const st = document.createElement('td');
       const tag = document.createElement('span');
       tag.className = `status status-${kind}`;
@@ -155,7 +167,7 @@
         st,
         cell(shortWorker(b.worker), 'small', b.address),
         cell(fmtChta(b.value), 'num'),
-        cell(b.hash, 'mono small hash', b.hash),
+        onChain ? linkCell(b.hash, 'mono small hash', EXPLORER_BLOCK + b.hash) : cell(b.hash, 'mono small hash', b.hash),
         cell(fmtAgo(b.time), 'num'),
       );
       return tr;
