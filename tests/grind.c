@@ -51,7 +51,10 @@ static void *work(void *arg) {
         SHA256_CTX c = mid;
         SHA256_Update(&c, tail, 16);
         SHA256_Final(first, &c);
-        SHA256(first, 32, second);
+        /* Not SHA256(): in OpenSSL 3 it looks the digest up under a global lock on each call */
+        SHA256_Init(&c);
+        SHA256_Update(&c, first, 32);
+        SHA256_Final(second, &c);
         if (meets(second)) {
             if (!atomic_exchange(&found, 1)) atomic_store(&answer, n);
             return NULL;

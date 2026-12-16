@@ -27,7 +27,7 @@ def main():
     host, port, user = sys.argv[1], int(sys.argv[2]), sys.argv[3]
     password = sys.argv[4] if len(sys.argv) > 4 else "x"
     want = int(sys.argv[5]) if len(sys.argv) > 5 else 3
-    s = socket.create_connection((host, port), timeout=30)
+    s = socket.create_connection((host, port), timeout=180)
     f = s.makefile("rw")
     mid = 0
 
@@ -84,12 +84,6 @@ def main():
             continue
         job = msg["params"]
         jid, prev, cb1, cb2, branch, ver, bits, ntime = job[:8]
-        en2_counter += 1
-        en2 = en2_counter.to_bytes(4, "big")
-        cb = bytes.fromhex(cb1) + en1 + en2 + bytes.fromhex(cb2)
-        root = dsha(cb)
-        for b in branch:
-            root = dsha(root + bytes.fromhex(b))
         prev_b = bytes.fromhex(prev)
         prev_le = b"".join(prev_b[i:i + 4][::-1] for i in range(0, 32, 4))
         target = int(0x00000000FFFF0000000000000000000000000000000000000000000000000000 / diff)
@@ -98,12 +92,29 @@ def main():
         if roll and mask:
             version = version ^ (0x2000 & mask)
             bits_sent = format(version & mask, "08x")
-        hdr76 = version.to_bytes(4, "little") + prev_le + root + bytes.fromhex(ntime)[::-1] + bytes.fromhex(bits)[::-1]
+
+        def header76():
+            cb = bytes.fromhex(cb1) + en1 + en2 + bytes.fromhex(cb2)
+            root = dsha(cb)
+            for b in branch:
+                root = dsha(root + bytes.fromhex(b))
+            return version.to_bytes(4, "little") + prev_le + root + bytes.fromhex(ntime)[::-1] + bytes.fromhex(bits)[::-1]
+
+        en2_counter += 1
+        en2 = en2_counter.to_bytes(4, "big")
+        hdr76 = header76()
         if GRIND:
-            # The C search: for shares at difficulty 1 and up, too many hashes for Python
-            out = subprocess.run([GRIND, hdr76.hex(), format(min(target, (1 << 256) - 1), "064x"), "20"],
-                                 capture_output=True, text=True).stdout.strip()
-            nonces = [] if out == "none" else [int.from_bytes(bytes.fromhex(out), "little")]
+            # The C search: for shares at difficulty 1 and up, too many hashes for Python. At
+            # about difficulty 1, a third of extranonces have no share in any nonce: try the next.
+            while True:
+                out = subprocess.run([GRIND, hdr76.hex(), format(min(target, (1 << 256) - 1), "064x"), "20"],
+                                     capture_output=True, text=True).stdout.strip()
+                if out != "none":
+                    break
+                en2_counter += 1
+                en2 = en2_counter.to_bytes(4, "big")
+                hdr76 = header76()
+            nonces = [int.from_bytes(bytes.fromhex(out), "little")]
         else:
             nonces = range(1 << 32)
         for nonce in nonces:
