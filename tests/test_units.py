@@ -1,0 +1,368 @@
+"""Unit tests: python -m unittest discover -s tests (needs aiohttp installed)."""
+import asyncio
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from chtapool import consensus as c  # noqa: E402
+from chtapool import difficulty as d  # noqa: E402
+from chtapool.settings import Settings  # noqa: E402
+from chtapool.stats import Stats  # noqa: E402
+from chtapool.stratum import Session, StratumError, StratumServer  # noqa: E402
+from chtapool.template import CHAIN_PARAMS, Job, Templates  # noqa: E402
+
+
+def naive_root(leaves):
+    level = list(leaves)
+    while len(level) > 1:
+        if len(level) & 1:
+            level.append(level[-1])
+        level = [c.dsha256(level[i] + level[i + 1]) for i in range(0, len(level), 2)]
+    return level[0]
+
+
+def b58check(payload: bytes) -> str:
+    raw = payload + c.dsha256(payload)[:4]
+    n = int.from_bytes(raw, "big")
+    out = ""
+    while n:
+        n, r = divmod(n, 58)
+        out = c.B58[r] + out
+    return "1" * (len(raw) - len(raw.lstrip(b"\0"))) + out
+
+
+ADDR = b58check(bytes([28]) + bytes(range(20)))  # a mainnet P2PKH address, starting with C
+
+
+class Consensus(unittest.TestCase):
+    def test_addresses(self):
+        self.assertTrue(ADDR.startswith("C"))
+        self.assertEqual(c.address_script(ADDR, "main"), b"\x76\xa9\x14" + bytes(range(20)) + b"\x88\xac")
+        p2sh = c.address_script(b58check(bytes([5]) + bytes(20)), "main")
+        self.assertEqual(p2sh, b"\xa9\x14" + bytes(20) + b"\x87")
+        regtest = b58check(bytes([88]) + bytes(20))
+        self.assertEqual(c.address_script(regtest, "regtest")[:3], b"\x76\xa9\x14")
+        # Bitcoin's own version bytes are not Cheetahcoin's
+        for bad, net in [("1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2", "main"), (ADDR, "regtest"), (regtest, "main"),
+                         (ADDR[:-1] + ("2" if ADDR[-1] != "2" else "3"), "main"), ("", "main"), ("0OIl", "main")]:
+            with self.assertRaises(ValueError):
+                c.address_script(bad, net)
+
+    def test_script_height(self):
+        self.assertEqual(c.script_height(1), b"\x51")
+        self.assertEqual(c.script_height(16), b"\x60")
+        self.assertEqual(c.script_height(17), b"\x01\x11")
+        self.assertEqual(c.script_height(128), b"\x02\x80\x00")
+        self.assertEqual(c.script_height(5300000), bytes([3]) + (5300000).to_bytes(3, "little"))
+
+    def test_merkle(self):
+        for n in range(0, 12):
+            txids = [c.dsha256(bytes([i])) for i in range(n)]
+            cb = c.dsha256(b"coinbase")
+            self.assertEqual(c.merkle_root(cb, c.merkle_branch(txids)), naive_root([cb] + txids), n)
+
+    def test_coinbase_limit(self):
+        c.coinbase_parts(5300000, b"/cheetah-solo/" + b"x" * 32 + b"/", 1, b"\x51")
+        with self.assertRaises(ValueError):
+            c.coinbase_parts(5300000, b"x" * 90, 1, b"\x51")
+
+    def test_pow_is_sha256d(self):
+        # Bitcoin's genesis header hashes to its well-known block hash
+        header = bytes.fromhex(
+            "01000000" + "00" * 32
+            + "3ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a"
+            + "29ab5f49" + "ffff001d" + "1dac2b7c")
+        self.assertEqual(c.pow_hash(header)[::-1].hex(),
+                         "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f")
+
+
+MAIN_LIMIT = CHAIN_PARAMS["main"][2]
+T = 1_800_000_000
+
+
+def main_tip(height=5_300_000, normal=0x1B0404CB):
+    return d.Tip(height=height, time=T, time_two_back=T - 200, last_normal_bits=normal,
+                 interval=720, spacing=120, pow_limit=MAIN_LIMIT)
+
+
+def spike_by_rule(tip, ntime):
+    """The v1.14 rule written out as src/pow.cpp has it, for comparison."""
+    seed = (tip.time_two_back + ntime + tip.height) & 0xFFFFFFFF
+    delta = ntime - tip.time
+    if delta > 240:
+        return "cheetah"
+    if abs(delta) > 80:
+        return "normal"
+    if abs(delta) > 60:
+        return "spike" if seed % 8 == 0 else "normal"
+    if abs(delta) > 20:
+        return "spike" if seed % 4 == 0 else "normal"
+    if abs(delta) > 1:
+        return "spike" if seed % 2 != 0 else "normal"
+    return "spike" if seed % 4 != 0 else "normal"
+
+
+class Difficulty(unittest.TestCase):
+    def test_compact(self):
+        self.assertEqual(d.int_to_compact(MAIN_LIMIT), 0x1D00FFFF)
+        for bits in (0x1D00FFFF, 0x1B0404CB, 0x207FFFFF, 0x1F01F3FF):
+            self.assertEqual(d.int_to_compact(d.compact_to_int(bits)), bits)
+
+    def test_special_bits(self):
+        era = d.era_for(5_300_000)
+        cheetah, spike = d.special_bits(era, MAIN_LIMIT)
+        self.assertAlmostEqual(c.target_to_diff(d.compact_to_int(cheetah)), 0.002, places=5)
+        self.assertAlmostEqual(c.target_to_diff(d.compact_to_int(spike)) / 2e10, 1, places=3)
+
+    def test_bits_follow_the_rule(self):
+        tip = main_tip()
+        era = d.era_for(tip.height)
+        cheetah, spike = d.special_bits(era, MAIN_LIMIT)
+        names = {cheetah: "cheetah", spike: "spike", tip.last_normal_bits: "normal"}
+        for ntime in range(T - 300, T + 400):
+            self.assertEqual(names[d.bits_for(tip, ntime)], spike_by_rule(tip, ntime), ntime - T)
+
+    def test_choose_avoids_spikes(self):
+        tip = main_tip()
+        for now in range(T - 5, T + 300):
+            ntime = d.choose_ntime(tip, now, earliest=T - 1000, latest=0)
+            self.assertLessEqual(ntime, now)
+            self.assertNotEqual(d.kind(tip, d.bits_for(tip, ntime)), "spike", now - T)
+            self.assertLess(now - ntime, 30)
+
+    def test_choose_respects_mintime(self):
+        tip = main_tip()
+        # With no earlier second allowed, a spike second stays (the node would refuse earlier)
+        spikes = [t for t in range(T - 1, T + 2) if spike_by_rule(tip, t) == "spike"]
+        if spikes:
+            self.assertEqual(d.choose_ntime(tip, spikes[0], earliest=spikes[0], latest=0), spikes[0])
+
+    def test_early_cheetah(self):
+        tip = main_tip()
+        boundary = d.next_change(tip, T + 225)
+        self.assertEqual(boundary, T + 241)
+        self.assertEqual(d.choose_ntime(tip, T + 225, earliest=0, latest=boundary), T + 241)
+        self.assertEqual(d.kind(tip, d.bits_for(tip, T + 241)), "cheetah")
+        self.assertIsNone(d.next_change(tip, T + 241))
+
+    def test_regtest_era(self):
+        tip = d.Tip(height=150, time=T, time_two_back=T - 7, last_normal_bits=0x207FFFFF,
+                    interval=2016, spacing=600, pow_limit=CHAIN_PARAMS["regtest"][2])
+        cheetah, spike = d.special_bits(d.era_for(150), tip.pow_limit)
+        self.assertEqual(cheetah, 0x207FFFFF)
+        self.assertEqual(d.bits_for(tip, T + 1201), cheetah)
+        self.assertEqual(d.bits_for(tip, T + 19), 0x207FFFFF)
+        for ntime in range(T - 18, T + 19):
+            odd = (tip.time_two_back + ntime + tip.height) % 2 != 0
+            self.assertEqual(d.bits_for(tip, ntime) == spike, odd, ntime - T)
+
+    def test_unknown_era(self):
+        with self.assertRaises(d.UnknownEra):
+            d.era_for(3_000_000)
+        self.assertIsNone(d.era_for(10))
+
+
+class FakeWriter:
+    def __init__(self):
+        self.lines = []
+
+    def write(self, b):
+        self.lines.append(b)
+
+    async def drain(self):
+        pass
+
+    def get_extra_info(self, _):
+        return ("127.0.0.1", 1)
+
+    def close(self):
+        pass
+
+
+class FakeRpc:
+    def __init__(self):
+        self.submitted = []
+
+    async def call(self, method, *params, timeout=30):
+        if method == "submitblock":
+            self.submitted.append(params[0])
+            return None
+        raise AssertionError(method)
+
+
+NTIME = 0x6B49D200
+
+
+class Shares(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.settings = Settings(os.path.join(self.dir, "s.json"), 1.0)
+        self.stats = Stats(os.path.join(self.dir, "p.json"))
+        self.rpc = FakeRpc()
+        self.templates = Templates(self.rpc, self.settings)
+        self.pool = StratumServer(self.templates, self.stats, self.settings, "main", 1e-12)
+
+    def job(self, jid, target=1, kind="normal", prev="00"):
+        j = Job(id=jid, height=5300000, prev_hash=prev * 32, version=0x20000000, bits="1b0404cb", target=target,
+                ntime=NTIME, value=10000 * 10**8, tag=b"/t/", txs=[], branch=[], clean=True, kind=kind)
+        self.templates.jobs[jid] = j
+        self.templates.current = j
+        return j
+
+    def session(self, en1="00000001"):
+        s = Session(self.pool, None, FakeWriter(), bytes.fromhex(en1))
+        asyncio.run(s.authorize(ADDR + ".rig", "d=1e-12"))
+        return s
+
+    def find_nonce(self, s, job, min_diff, start=0):
+        for n in range(start, start + (1 << 20)):
+            nonce_le = n.to_bytes(4, "little")
+            *_, diff = s._check(job, bytes(4), nonce_le, job.version)
+            if diff >= min_diff:
+                return nonce_le[::-1].hex(), n
+        raise AssertionError("no nonce")
+
+    def submit(self, s, jid, nonce, ntime=NTIME):
+        return asyncio.run(s.submit("w", jid, "00000000", format(ntime, "08x"), nonce))
+
+    def test_bad_address(self):
+        s = Session(self.pool, None, FakeWriter(), b"\0\0\0\1")
+        with self.assertRaises(StratumError) as e:
+            asyncio.run(s.authorize("1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2.rig", "x"))
+        self.assertEqual(e.exception.code, 24)
+
+    def test_unknown_job_and_duplicate(self):
+        s = self.session()
+        with self.assertRaises(StratumError) as e:
+            self.submit(s, "ff", "00000000")
+        self.assertEqual(e.exception.code, 21)
+        j = self.job("1")
+        nonce, _ = self.find_nonce(s, j, 1e-12)
+        self.assertTrue(self.submit(s, "1", nonce))
+        with self.assertRaises(StratumError) as e:
+            self.submit(s, "1", nonce)
+        self.assertEqual(e.exception.code, 22)
+        self.assertEqual(s.worker.accepted, 1)
+
+    def test_ntime_is_fixed(self):
+        s = self.session()
+        self.job("1")
+        with self.assertRaises(StratumError) as e:
+            self.submit(s, "1", "00000000", ntime=NTIME + 1)
+        self.assertEqual(e.exception.code, 20)
+        self.assertEqual(s.worker.rejected, 1)
+
+    def test_low_difficulty(self):
+        s = self.session()
+        self.job("1")
+        s.vardiff.difficulty = 1e6
+        with self.assertRaises(StratumError) as e:
+            self.submit(s, "1", "00000000")
+        self.assertEqual(e.exception.code, 23)
+        self.assertEqual(s.worker.rejected, 1)
+
+    def test_block_submitted_with_own_payout(self):
+        s = self.session()
+        j = self.job("1", target=(1 << 256) - 1)
+        nonce, _ = self.find_nonce(s, j, 1e-12)
+        self.assertTrue(self.submit(s, "1", nonce))
+        self.assertEqual(len(self.rpc.submitted), 1)
+        self.assertIn(c.address_script(ADDR, "main").hex(), self.rpc.submitted[0])
+        self.assertEqual(self.stats.blocks[0]["status"], "pending")
+
+    def test_one_block_per_tip(self):
+        """On cheetah work several hashes meet the target before the next job; one block is sent."""
+        s = self.session()
+        j = self.job("1", target=(1 << 256) - 1, kind="cheetah")
+        first, n = self.find_nonce(s, j, 1e-12)
+        second, _ = self.find_nonce(s, j, 1e-12, start=n + 1)
+        self.assertTrue(self.submit(s, "1", first))
+        self.assertTrue(self.submit(s, "1", second))
+        self.assertEqual(len(self.rpc.submitted), 1)
+        self.assertEqual(s.worker.accepted, 2)
+        # The next height takes a block again
+        self.job("2", target=(1 << 256) - 1, kind="cheetah", prev="11")
+        third, _ = self.find_nonce(s, self.templates.jobs["2"], 1e-12)
+        self.assertTrue(self.submit(s, "2", third))
+        self.assertEqual(len(self.rpc.submitted), 2)
+
+    def test_sprint_difficulty_on_cheetah_jobs(self):
+        s = self.session()
+        s.vardiff.difficulty = 4000.0
+        cheetah_bits, _ = d.special_bits(d.era_for(5_300_000), MAIN_LIMIT)
+        cheetah = self.job("1", target=d.compact_to_int(cheetah_bits), kind="cheetah")
+        asyncio.run(s.send_job(cheetah))
+        self.assertEqual(s.sprint, 4000.0 / 200)
+        self.assertEqual(s.assigned(cheetah), 20.0)
+        # Never below the network's own (cheetah) difficulty
+        s2 = self.session("00000002")
+        s2.vardiff.difficulty = 0.1
+        asyncio.run(s2.send_job(cheetah))
+        self.assertAlmostEqual(s2.sprint, cheetah.network_diff * 0.9)
+        # A normal job puts the usual difficulty back
+        normal = self.job("2", target=d.compact_to_int(0x1B0404CB))
+        asyncio.run(s.send_job(normal))
+        self.assertIsNone(s.sprint)
+        self.assertEqual(s.assigned(normal), 4000.0)
+
+
+class FakeChainRpc:
+    """A node with a short chain: block i has time T0 + 300 i and normal bits, block 7 cheetah."""
+
+    def __init__(self, cheetah_at=(), height0=5_300_000):
+        era = d.era_for(height0)
+        self.cheetah, self.spike = d.special_bits(era, MAIN_LIMIT)
+        self.headers = {}
+        prev = None
+        for i in range(10):
+            h = {"hash": f"{i:064x}", "height": height0 + i, "time": T + 300 * i,
+                 "bits": format(self.cheetah if i in cheetah_at else 0x1B0404CB, "08x")}
+            if prev:
+                h["previousblockhash"] = prev
+            self.headers[h["hash"]] = h
+            prev = h["hash"]
+        self.tip = prev
+
+    async def call(self, method, *params, timeout=30):
+        if method == "getblockheader":
+            return self.headers[params[0]]
+        raise AssertionError(method)
+
+
+class Tips(unittest.TestCase):
+    def test_walk_back_over_cheetah_blocks(self):
+        rpc = FakeChainRpc(cheetah_at=(8, 9))
+        rpc.headers[f"{7:064x}"]["bits"] = "1b0303cb"
+        t = Templates(rpc, Settings(os.path.join(tempfile.mkdtemp(), "s.json"), 1.0))
+        tip = asyncio.run(t.tip(rpc.tip))
+        self.assertEqual(tip.last_normal_bits, 0x1B0303CB)
+        self.assertEqual(tip.time, T + 2700)
+        self.assertEqual(tip.time_two_back, T + 2100)
+        self.assertEqual(tip.height, 5_300_009)
+
+
+class HistoryTests(unittest.TestCase):
+    def test_series_and_reload(self):
+        from chtapool.history import History
+        path = os.path.join(tempfile.mkdtemp(), "h.json")
+        h = History(path)
+        for i in range(7):  # seven workers: five named, two folded into Other
+            h.record(f"addr.w{i}", 100.0 * (i + 1), 500.0, True, 9e6)
+        h.record("addr.w0", 100.0, 3.0, False, 9e6)
+        h.save()
+        s = History(path).series("24h")
+        self.assertEqual(s["bucket"], 900)
+        self.assertEqual(len(s["buckets"]), 96)
+        self.assertEqual(s["workers"], ["addr.w6", "addr.w5", "addr.w4", "addr.w3", "addr.w2"])
+        last = s["buckets"][-1]
+        self.assertEqual((last["accepted"], last["rejected"]), (7, 1))
+        self.assertEqual(last["best"], 500.0)
+        self.assertEqual(last["net"], 9e6)
+        self.assertGreater(last["other"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
