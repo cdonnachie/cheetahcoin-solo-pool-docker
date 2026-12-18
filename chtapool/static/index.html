@@ -106,6 +106,15 @@
       <div class="scroll" id="charts-table" hidden>
         <table class="peers"><thead><tr id="chart-head"></tr></thead><tbody id="chart-rows"></tbody></table>
       </div>
+      <h2>Reaction to new blocks</h2>
+      <p class="muted small">How quickly the pool moves the miners onto a new block. It matters in a burst: after a difficulty reset blocks come every fraction of a second and the first miner on each new block takes it. Times run from when the pool noticed the block; the first figure is the median, the second the slowest 10%.</p>
+      <div class="scroll">
+        <table class="peers timing">
+          <thead><tr><th></th><th class="num">In bursts</th><th class="num">Otherwise</th></tr></thead>
+          <tbody id="timing-rows"><tr><td colspan="3" class="muted">No new blocks timed yet.</td></tr></tbody>
+        </table>
+      </div>
+
       <p class="muted small chart-foot">Hashrate is worked out from the difficulty of the shares each worker sent. The best share chart has a log scale: each line up is ten times the difficulty, and a share reaching the dashed line is a block. Times are your local time; the last bar is the period still under way. History is kept for 7 days.</p>
     </section>
 

@@ -479,6 +479,38 @@ class Earned(unittest.TestCase):
         self.assertEqual(stats.summary(time.time())["earned"], {"pending": 100, "mature": 100})
 
 
+class TimingTests(unittest.TestCase):
+    def test_times_each_tip_and_keeps_them(self):
+        from types import SimpleNamespace as NS
+        from chtapool.timing import Timing
+        path = os.path.join(tempfile.mkdtemp(), "timing.json")
+        t = Timing(path)
+        with self.assertLogs("timing", "INFO") as logs:
+            for i in range(5):
+                at = 1000.0 + i
+                job = NS(prev_hash="%064x" % i, height=100 + i)
+                t.tip_seen(job.prev_hash, at, 0.08, burst=i > 0)
+                t.job_sent(job, at + 0.03)
+                t.share(NS(prev_hash="ff" * 32), "rig", at + 0.05)  # work on an older block: ignored
+                t.share(job, "rig", at + 0.2)
+                t.share(job, "rig", at + 0.4)  # only the first per tip counts
+                if i % 2:
+                    t.candidate(job, "rig", at + 0.25, "stale")
+            t.tip_seen("ee" * 32, 1005.0, 0.1, True)
+        self.assertEqual(len(t.records), 5)
+        self.assertIn("Tip 101 (burst): noticed within 80 ms of the check before, job out +30 ms, "
+                      "first share +200 ms (rig), candidate +250 ms (stale), next tip after 1000 ms", logs.output[1])
+        s = t.summary()
+        self.assertEqual((s["burst"]["tips"], s["normal"]["tips"]), (4, 1))
+        self.assertAlmostEqual(s["burst"]["first"]["median"], 0.17)  # from the job going out
+        self.assertEqual((s["burst"]["candidates"], s["burst"]["accepted"]), (2, 0))
+        # A tip whose job never went out is not timed
+        t.tip_seen("dd" * 32, 1006.0, 0.1, True)
+        self.assertEqual(len(t.records), 5)
+        t.save()
+        self.assertEqual(len(Timing(path).records), 5)
+
+
 class BlockPages(unittest.TestCase):
     def test_pages_newest_first(self):
         stats = Stats(os.path.join(tempfile.mkdtemp(), "pool.json"))

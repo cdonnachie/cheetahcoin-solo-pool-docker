@@ -56,6 +56,7 @@ class Web:
         app.router.add_get("/api/state", self.state)
         app.router.add_get("/api/history", self.history)
         app.router.add_get("/api/blocks", self.blocks)
+        app.router.add_get("/api/timing", self.timing)
         app.router.add_get("/api/settings", self.get_settings)
         app.router.add_post("/api/settings", self.post_settings)
         app.router.add_get("/{path:.*}", self.static)
@@ -131,6 +132,9 @@ class Web:
 
     async def history(self, req):
         return self.json(self.pool.history.series(req.query.get("range", "24h")))
+
+    async def timing(self, req):
+        return self.json(self.pool.templates.timing.summary())
 
     async def blocks(self, req):
         def number(name, default):

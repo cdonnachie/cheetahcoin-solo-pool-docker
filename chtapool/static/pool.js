@@ -287,10 +287,34 @@
     $('block-rows').replaceChildren(...brows);
   }
 
+  // Reaction to new blocks (timing.py), on the Charts tab
+  const fmtMs = (s) => (s == null ? '–' : s < 1 ? `${Math.round(s * 1000)} ms` : `${s.toFixed(s < 10 ? 2 : 1)} s`);
+  const pair = (st) => (st ? `${fmtMs(st.median)} · ${fmtMs(st.p90)}` : '–');
+  const TIMING_ROWS = [
+    ['Blocks timed', (g) => (g.tips ? fmtInt(g.tips) : '–'), 'New blocks the pool has timed; the last 10,000 are kept'],
+    ['Noticed within', (g) => pair(g.gap), 'Time since the check before: the block reached the node at most this long before the pool saw it'],
+    ['Job out', (g) => pair(g.sent), 'From noticing the block to the new work reaching every miner'],
+    ['First share', (g) => pair(g.first), 'From the new work going out to the first share on it; in a burst, about how long a miner takes to switch'],
+    ['Block candidate', (g) => pair(g.cand), 'From noticing the block to a miner here finding the next one'],
+    ['Next block came', (g) => pair(g.lasted), 'From noticing a block to noticing the next: the time there was to win it'],
+    ['Blocks found', (g) => (g.tips ? `${fmtInt(g.candidates)} found, ${fmtInt(g.accepted)} kept` : '–'), 'Blocks miners here found on these, and how many the node took as the new tip'],
+  ];
+  async function loadTiming() {
+    let t;
+    try { t = await getJson('api/timing'); } catch { return; }
+    if (!t.burst.tips && !t.normal.tips) return;
+    $('timing-rows').replaceChildren(...TIMING_ROWS.map(([label, f, title]) => {
+      const tr = document.createElement('tr');
+      tr.append(cell(label, '', title), cell(f(t.burst), 'num mono'), cell(f(t.normal), 'num mono'));
+      return tr;
+    }));
+  }
+
   async function poll() {
     try {
       render(await getJson('api/state'));
       if (!$('tab-blocks').hidden) loadBlockPage(blockPage);
+      if (!$('tab-charts').hidden) loadTiming();
       $('updated').textContent = `Updated ${new Date().toLocaleTimeString()}`;
     } catch {
       setPill('bad', 'Offline');
@@ -328,6 +352,7 @@
     });
     if (btn.dataset.tab === 'settings') loadSettings();
     if (btn.dataset.tab === 'blocks') loadBlockPage(blockPage);
+    if (btn.dataset.tab === 'charts') loadTiming();
   }));
 
   // Settings

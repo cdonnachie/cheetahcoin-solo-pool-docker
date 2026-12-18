@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from . import consensus as c
 from . import difficulty as d
 from .rpc import RpcError
+from .timing import Timing
 
 log = logging.getLogger("template")
 
@@ -101,8 +102,9 @@ class Job:
 
 
 class Templates:
-    def __init__(self, rpc, settings, network: str = "main", ntime_roll: int = 120, max_txs: int = 25000):
+    def __init__(self, rpc, settings, network: str = "main", ntime_roll: int = 120, max_txs: int = 25000, timing=None):
         self.rpc = rpc
+        self.timing = timing if timing is not None else Timing(None)
         self.settings = settings
         self.network = network
         self.interval, self.spacing, self.pow_limit = CHAIN_PARAMS[network]
@@ -220,6 +222,7 @@ class Templates:
                  job.kind, job.network_diff, job.ntime, len(job.txs), ", clean" if job.clean else "")
         for listener in self.listeners:
             await listener(job)
+        self.timing.job_sent(job, time.time())
 
     async def run(self):
         """Keeps a current job: a new one at each new block (checked every second, or every
@@ -230,15 +233,19 @@ class Templates:
         best_seen = None
         tip_times = deque(maxlen=BURST_TIPS)
         burst = False
+        last_check = None  # when the check before this one started
         while True:
             try:
+                check = time.time()
                 best = await self.rpc.call("getbestblockhash")
                 now = time.time()
                 if best != best_seen:
                     if best_seen is not None:
                         tip_times.append(now)
+                        self.timing.tip_seen(best, now, now - (last_check or check), burst)
                     best_seen = best
                     last_info_at = 0.0
+                last_check = check
                 if now - last_info_at >= INFO_EVERY:
                     self.chain = await self.rpc.call("getblockchaininfo")
                     last_info_at = now

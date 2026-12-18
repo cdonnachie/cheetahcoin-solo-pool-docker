@@ -267,6 +267,7 @@ class Session:
 
         self.submitted.append(key)
         self.pool.stats.share(self.worker, assigned, share_diff, True, job.height, job.normal_diff)
+        templates.timing.share(job, self.worker.name, time.time())
         if is_block:
             await self.pool.found_block(self, job, header, coinbase, h)
         if not self.easy(job):
@@ -328,6 +329,7 @@ class StratumServer:
             # Another miner here already took this height; this one is only a share
             return
         self.solved.append(job.prev_hash)
+        found_at = time.time()
         block_hash = pow_le[::-1].hex()
         block = header + c.var_int(1 + len(job.txs)) + coinbase + b"".join(bytes.fromhex(t) for t in job.txs)
         log.info("Block candidate at height %d (%s) from %s: %s", job.height, job.kind, session.worker.name, block_hash)
@@ -359,4 +361,5 @@ class StratumServer:
                 # Let a later share on this height try again
                 self.solved.remove(job.prev_hash)
         self.stats.block(session.worker, job.height, block_hash, job.value, status, reason)
+        self.templates.timing.candidate(job, session.worker.name, found_at, status)
         self.templates.refresh_soon()

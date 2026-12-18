@@ -12,6 +12,7 @@ from .settings import Settings
 from .stats import Stats
 from .stratum import StratumServer
 from .template import Templates
+from .timing import Timing
 from .web import Web
 
 
@@ -35,11 +36,12 @@ async def watch_blocks(pool):
 
 
 async def save_often(pool):
-    """Worker totals and chart history, written every 5 minutes."""
+    """Worker totals, chart history and reaction times, written every 5 minutes."""
     while True:
         await asyncio.sleep(300)
         pool.stats.save()
         pool.history.save()
+        pool.timing.save()
 
 
 async def main():
@@ -57,8 +59,9 @@ async def main():
                              int(env("EARLY_CHEETAH", "26")))
     pool.history = History(os.path.join(data, "history.json"))
     pool.stats = Stats(os.path.join(data, "pool.json"), pool.history)
+    pool.timing = Timing(os.path.join(data, "timing.json"))
     pool.templates = Templates(pool.rpc, pool.settings, network, ntime_roll=int(env("NTIME_ROLL", "30")),
-                               max_txs=int(env("MAX_TXS", "25000")))
+                               max_txs=int(env("MAX_TXS", "25000")), timing=pool.timing)
     stratum_port = int(env("STRATUM_PORT", "54327"))
     stratum = StratumServer(pool.templates, pool.stats, pool.settings, network, float(env("MIN_DIFFICULTY", "0.001")))
     trusted = [s.strip() for s in env("TRUSTED_PROXY", "").split(",") if s.strip()]
@@ -80,6 +83,7 @@ async def main():
         t.cancel()
     pool.stats.save()
     pool.history.save()
+    pool.timing.save()
     await pool.rpc.close()
     await runner.cleanup()
 
