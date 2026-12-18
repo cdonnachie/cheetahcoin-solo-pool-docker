@@ -112,7 +112,10 @@
     <section class="card panel" id="tab-blocks" hidden>
       <div class="block-bar">
         <div class="seg" id="block-show" role="group" aria-label="Which blocks to show">
-          <button data-show="chain" aria-pressed="true" title="Confirming and mature">On the chain<span></span></button><button data-show="off" aria-pressed="false" title="Stale, orphaned and rejected: another block at the same height won, or the node refused it">Not on the chain<span></span></button><button data-show="all" aria-pressed="false">All<span></span></button>
+          <button data-show="chain" aria-pressed="true" title="Confirming and mature">On the chain<span></span></button><button data-show="off" aria-pressed="false" title="Stale, orphaned and rejected: another block at the same height won, or the node refused it">Off the chain<span></span></button><button data-show="all" aria-pressed="false">All<span></span></button>
+        </div>
+        <div class="seg" id="block-size" role="group" aria-label="Blocks per page">
+          <button data-size="10" aria-pressed="true">10</button><button data-size="25" aria-pressed="false">25</button><button data-size="50" aria-pressed="false">50</button>
         </div>
       </div>
       <div class="scroll">

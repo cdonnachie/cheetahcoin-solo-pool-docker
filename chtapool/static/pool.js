@@ -174,15 +174,34 @@
     if (party) party.check(s.blocks.filter((b) => b.status === 'pending' || b.status === 'mature'));
   }
 
-  // Blocks found, 50 a page from /api/blocks, reloaded with each poll while the tab is open so
-  // statuses keep up. A new block moves every row one place down the pages. The filter starts
-  // on blocks on the chain: a difficulty reset leaves hundreds of stale ones.
-  const PAGE_SIZE = 50;
+  // Blocks found, a page at a time (10 unless chosen otherwise) from /api/blocks, reloaded with
+  // each poll while the tab is open so statuses keep up. A new block moves every row one place
+  // down the pages. The filter starts on blocks on the chain: a difficulty reset leaves hundreds
+  // of stale ones.
+  const SIZES = [10, 25, 50];
   const SHOW_KEY = 'cheetahcoin-solo-pool-blocks-show';
+  const SIZE_KEY = 'cheetahcoin-solo-pool-blocks-size';
   let blockPage = 1;
   let blockPages = 1;
   let blockShow = 'chain';
-  try { blockShow = localStorage.getItem(SHOW_KEY) || 'chain'; } catch {}
+  let blockSize = 10;
+  try {
+    blockShow = localStorage.getItem(SHOW_KEY) || 'chain';
+    blockSize = Number(localStorage.getItem(SIZE_KEY)) || 10;
+  } catch {}
+  if (!SIZES.includes(blockSize)) blockSize = 10;
+  function renderSize() {
+    document.querySelectorAll('#block-size button').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.size) === blockSize)));
+  }
+  document.querySelectorAll('#block-size button').forEach((b) => b.addEventListener('click', () => {
+    // Keep the first row in view on the new page size
+    const firstRow = (blockPage - 1) * blockSize;
+    blockSize = Number(b.dataset.size);
+    try { localStorage.setItem(SIZE_KEY, String(blockSize)); } catch {}
+    renderSize();
+    loadBlockPage(Math.floor(firstRow / blockSize) + 1);
+  }));
+  renderSize();
   function renderShow(counts) {
     document.querySelectorAll('#block-show button').forEach((b) => {
       b.setAttribute('aria-pressed', String(b.dataset.show === blockShow));
@@ -201,17 +220,17 @@
   function renderPager(page, pages, total) {
     blockPages = pages;
     $('block-pager').hidden = pages <= 1;
-    const first = (page - 1) * PAGE_SIZE + 1;
+    const first = (page - 1) * blockSize + 1;
     $('block-range').textContent = total
-      ? `${fmtInt(first)}–${fmtInt(Math.min(total, page * PAGE_SIZE))} of ${fmtInt(total)} · page ${page} of ${pages}` : '';
+      ? `${fmtInt(first)}–${fmtInt(Math.min(total, page * blockSize))} of ${fmtInt(total)} · page ${page} of ${pages}` : '';
     $('block-newest').disabled = $('block-newer').disabled = page <= 1;
     $('block-oldest').disabled = $('block-older').disabled = page >= pages;
   }
   async function loadBlockPage(page) {
     try {
-      const show = blockShow;
-      const r = await getJson(`api/blocks?page=${page}&size=${PAGE_SIZE}&show=${show}`);
-      if (show !== blockShow) return;  // the filter changed while this was loading
+      const show = blockShow, size = blockSize;
+      const r = await getJson(`api/blocks?page=${page}&size=${size}&show=${show}`);
+      if (show !== blockShow || size !== blockSize) return;  // changed while this was loading
       blockPage = r.page;
       renderShow(r.counts);
       renderBlocks(r.blocks, r.counts.all ? EMPTY[show] : null);
