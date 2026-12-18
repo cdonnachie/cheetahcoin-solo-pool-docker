@@ -25,6 +25,14 @@
 .setting input[type="text"] { font: inherit; width: 220px; color: var(--ink); background: var(--night); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
 .setting input[type="text"]:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 1px; }
 #problem { margin: 0; }
+/* The four tabs fit a phone without the sideways scrollbar; narrower still, they scroll unseen */
+.tabs { scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
+@media (max-width: 40rem) {
+  .tabs { gap: 0; }
+  .tabs button { flex: 1 0 auto; padding: 10px 6px; font-size: 14px; }
+}
+@media (max-width: 350px) { .tabs button { padding: 10px 3px; font-size: 13px; } }
 .pool-mark { border-radius: 10px; }
 
 /* The banner sits behind the connect card on wider screens, with the text on its dark left
