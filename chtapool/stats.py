@@ -12,6 +12,7 @@ HASHRATE_WINDOW = 600  # seconds of shares behind the hashrate shown
 # A miner back within this many seconds (a Wi-Fi drop, a pool restart) keeps its active time
 RECONNECT_GRACE = 300
 MATURITY = 100  # confirmations before a coinbase can be spent
+ON_CHAIN = ("pending", "mature")
 
 
 class Worker:
@@ -157,13 +158,20 @@ class Stats:
         if changed:
             self.save()
 
-    def blocks_page(self, page: int, size: int) -> dict:
-        """One page of found blocks, newest first; page 1 is the newest."""
-        total = len(self.blocks)
-        pages = max(1, -(-total // size))
+    def blocks_page(self, page: int, size: int, show: str = "all") -> dict:
+        """One page of found blocks, newest first; page 1 is the newest. show is "chain"
+        (confirming and mature), "off" (stale, orphaned, rejected) or "all"."""
+        on = lambda b: b["status"] in ON_CHAIN
+        counts = {"all": len(self.blocks), "chain": sum(map(on, self.blocks))}
+        counts["off"] = counts["all"] - counts["chain"]
+        if show not in counts:
+            show = "all"
+        blocks = self.blocks if show == "all" else [b for b in self.blocks if on(b) == (show == "chain")]
+        pages = max(1, -(-len(blocks) // size))
         page = min(max(1, page), pages)
         start = (page - 1) * size
-        return {"blocks": self.blocks[start:start + size], "page": page, "pages": pages, "size": size, "total": total}
+        return {"blocks": blocks[start:start + size], "page": page, "pages": pages, "size": size,
+                "total": len(blocks), "show": show, "counts": counts}
 
     def summary(self, now: float) -> dict:
         live = [w for w in self.workers.values() if w.connections > 0]

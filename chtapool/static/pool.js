@@ -172,18 +172,32 @@
 
     // Only blocks on the chain are news; a stale or rejected one is not worth a party
     if (party) party.check(s.blocks.filter((b) => b.status === 'pending' || b.status === 'mature'));
-    if (blockPage === 1) {
-      renderBlocks(s.blocks);
-      renderPager(1, Math.max(1, Math.ceil((s.blocksTotal ?? s.blocks.length) / PAGE_SIZE)), s.blocksTotal ?? s.blocks.length);
-    }
   }
 
-  // Blocks found, 50 a page. Page 1 comes with every /api/state poll; older pages from
-  // /api/blocks, refreshed while the tab is open so their statuses keep up. A new block moves
-  // every row one place down the pages.
+  // Blocks found, 50 a page from /api/blocks, reloaded with each poll while the tab is open so
+  // statuses keep up. A new block moves every row one place down the pages. The filter starts
+  // on blocks on the chain: a difficulty reset leaves hundreds of stale ones.
   const PAGE_SIZE = 50;
+  const SHOW_KEY = 'cheetahcoin-solo-pool-blocks-show';
   let blockPage = 1;
   let blockPages = 1;
+  let blockShow = 'chain';
+  try { blockShow = localStorage.getItem(SHOW_KEY) || 'chain'; } catch {}
+  function renderShow(counts) {
+    document.querySelectorAll('#block-show button').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.show === blockShow));
+      const n = counts ? counts[b.dataset.show] : null;
+      b.querySelector('span').textContent = n == null ? '' : ` ${fmtInt(n)}`;
+    });
+  }
+  document.querySelectorAll('#block-show button').forEach((b) => b.addEventListener('click', () => {
+    blockShow = b.dataset.show;
+    try { localStorage.setItem(SHOW_KEY, blockShow); } catch {}
+    renderShow(null);
+    loadBlockPage(1);
+  }));
+  if (!['chain', 'off', 'all'].includes(blockShow)) blockShow = 'chain';
+  renderShow(null);
   function renderPager(page, pages, total) {
     blockPages = pages;
     $('block-pager').hidden = pages <= 1;
@@ -195,24 +209,29 @@
   }
   async function loadBlockPage(page) {
     try {
-      const r = await getJson(`api/blocks?page=${page}&size=${PAGE_SIZE}`);
+      const show = blockShow;
+      const r = await getJson(`api/blocks?page=${page}&size=${PAGE_SIZE}&show=${show}`);
+      if (show !== blockShow) return;  // the filter changed while this was loading
       blockPage = r.page;
-      renderBlocks(r.blocks);
+      renderShow(r.counts);
+      renderBlocks(r.blocks, r.counts.all ? EMPTY[show] : null);
       renderPager(r.page, r.pages, r.total);
     } catch {
       $('block-range').textContent = 'The blocks cannot be read right now.';
     }
   }
   function goToBlockPage(page) {
-    page = Math.min(Math.max(1, page), blockPages);
-    if (page === 1) { blockPage = 1; poll(); } else loadBlockPage(page);
+    loadBlockPage(Math.min(Math.max(1, page), blockPages));
   }
+  const EMPTY = { chain: 'None of the blocks found is on the chain.', off: 'Every block found is on the chain.', all: '' };
   $('block-newest').addEventListener('click', () => goToBlockPage(1));
   $('block-newer').addEventListener('click', () => goToBlockPage(blockPage - 1));
   $('block-older').addEventListener('click', () => goToBlockPage(blockPage + 1));
   $('block-oldest').addEventListener('click', () => goToBlockPage(blockPages));
 
-  function renderBlocks(blocks) {
+  const NO_BLOCKS = $('block-rows').textContent.trim();
+  // empty: what an empty filtered list says; null when the pool has found no blocks at all
+  function renderBlocks(blocks, empty) {
     const brows = blocks.map((b) => {
       const tr = document.createElement('tr');
       const [label, kind] = STATUS[b.status] || [b.status, 'wait'];
@@ -239,13 +258,20 @@
       );
       return tr;
     });
-    if (brows.length) $('block-rows').replaceChildren(...brows);
+    if (!brows.length) {
+      const tr = document.createElement('tr');
+      const td = cell(empty || NO_BLOCKS, 'muted');
+      td.colSpan = 6;
+      tr.append(td);
+      brows.push(tr);
+    }
+    $('block-rows').replaceChildren(...brows);
   }
 
   async function poll() {
     try {
       render(await getJson('api/state'));
-      if (blockPage > 1 && !$('tab-blocks').hidden) loadBlockPage(blockPage);
+      if (!$('tab-blocks').hidden) loadBlockPage(blockPage);
       $('updated').textContent = `Updated ${new Date().toLocaleTimeString()}`;
     } catch {
       setPill('bad', 'Offline');
@@ -282,6 +308,7 @@
       $(`tab-${b.dataset.tab}`).hidden = b !== btn;
     });
     if (btn.dataset.tab === 'settings') loadSettings();
+    if (btn.dataset.tab === 'blocks') loadBlockPage(blockPage);
   }));
 
   // Settings

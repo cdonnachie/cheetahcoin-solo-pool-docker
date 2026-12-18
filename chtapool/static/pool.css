@@ -12,6 +12,8 @@
 .status-wait { background: rgba(255, 159, 67, 0.14); color: var(--warn); }
 .status-bad { background: rgba(255, 123, 114, 0.14); color: var(--bad); }
 .blocks-note { padding: 10px 0 14px; }
+.block-bar { padding: 14px 0 6px; }
+.block-bar .seg button span { font-weight: 400; color: var(--muted); }
 .pager { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; padding: 12px 0 0; }
 .pager .btn { padding: 5px 11px; }
 .pager .btn:disabled { color: var(--muted); border-color: var(--line); cursor: default; opacity: 0.5; }

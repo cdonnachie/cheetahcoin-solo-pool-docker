@@ -138,7 +138,8 @@ class Web:
                 return int(req.query.get(name, default))
             except ValueError:
                 return default
-        return self.json(self.pool.stats.blocks_page(number("page", 1), min(max(number("size", 50), 1), 200)))
+        return self.json(self.pool.stats.blocks_page(number("page", 1), min(max(number("size", 50), 1), 200),
+                                                     req.query.get("show", "all")))
 
     async def get_settings(self, req):
         return self.json({"values": self.pool.settings.values, "min": 0.001, "max": 1e9})

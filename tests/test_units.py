@@ -497,6 +497,21 @@ class BlockPages(unittest.TestCase):
         empty = Stats(os.path.join(tempfile.mkdtemp(), "pool.json")).blocks_page(1, 50)
         self.assertEqual((empty["page"], empty["pages"], empty["blocks"]), (1, 1, []))
 
+    def test_filter_on_and_off_the_chain(self):
+        stats = Stats(os.path.join(tempfile.mkdtemp(), "pool.json"))
+        w = stats.worker(ADDR + ".rig", ADDR)
+        statuses = ["pending", "stale", "mature", "orphaned", "stale", "rejected", "mature"] * 20
+        for h, status in enumerate(statuses):
+            stats.block(w, h, "%064x" % h, 100, status, None)
+        chain = stats.blocks_page(1, 50, "chain")
+        self.assertEqual(chain["counts"], {"all": 140, "chain": 60, "off": 80})
+        self.assertEqual((chain["total"], chain["pages"]), (60, 2))
+        self.assertTrue(all(b["status"] in ("pending", "mature") for b in chain["blocks"]))
+        off = stats.blocks_page(2, 50, "off")
+        self.assertEqual((off["total"], len(off["blocks"])), (80, 30))
+        self.assertTrue(all(b["status"] in ("stale", "orphaned", "rejected") for b in off["blocks"]))
+        self.assertEqual(stats.blocks_page(1, 50, "bogus")["show"], "all")
+
 
 class HistoryTests(unittest.TestCase):
     def test_series_and_reload(self):

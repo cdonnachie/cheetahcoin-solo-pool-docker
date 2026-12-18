@@ -110,6 +110,11 @@
     </section>
 
     <section class="card panel" id="tab-blocks" hidden>
+      <div class="block-bar">
+        <div class="seg" id="block-show" role="group" aria-label="Which blocks to show">
+          <button data-show="chain" aria-pressed="true" title="Confirming and mature">On the chain<span></span></button><button data-show="off" aria-pressed="false" title="Stale, orphaned and rejected: another block at the same height won, or the node refused it">Not on the chain<span></span></button><button data-show="all" aria-pressed="false">All<span></span></button>
+        </div>
+      </div>
       <div class="scroll">
         <table class="peers">
           <thead><tr><th>Height</th><th>Status</th><th>Worker</th><th class="num">Reward</th><th>Hash</th><th class="num">Found</th></tr></thead>
