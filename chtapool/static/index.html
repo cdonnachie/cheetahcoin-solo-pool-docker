@@ -116,6 +116,13 @@
           <tbody id="block-rows"><tr><td colspan="6" class="muted">No blocks yet. Solo mining is a lottery: a block can come any time, or not for a long while.</td></tr></tbody>
         </table>
       </div>
+      <nav class="pager" id="block-pager" aria-label="Pages of blocks found" hidden>
+        <button class="btn" id="block-newest" title="Newest blocks">« Newest</button>
+        <button class="btn" id="block-newer">‹ Newer</button>
+        <span class="small muted" id="block-range" aria-live="polite"></span>
+        <button class="btn" id="block-older">Older ›</button>
+        <button class="btn" id="block-oldest" title="Oldest blocks">Oldest »</button>
+      </nav>
       <p class="muted small blocks-note"><span id="earned"></span>A block's reward can be spent after 100 confirmations, about 3 hours.</p>
     </section>
 

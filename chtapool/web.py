@@ -55,6 +55,7 @@ class Web:
         app = web.Application(client_max_size=4096)
         app.router.add_get("/api/state", self.state)
         app.router.add_get("/api/history", self.history)
+        app.router.add_get("/api/blocks", self.blocks)
         app.router.add_get("/api/settings", self.get_settings)
         app.router.add_post("/api/settings", self.post_settings)
         app.router.add_get("/{path:.*}", self.static)
@@ -130,6 +131,14 @@ class Web:
 
     async def history(self, req):
         return self.json(self.pool.history.series(req.query.get("range", "24h")))
+
+    async def blocks(self, req):
+        def number(name, default):
+            try:
+                return int(req.query.get(name, default))
+            except ValueError:
+                return default
+        return self.json(self.pool.stats.blocks_page(number("page", 1), min(max(number("size", 50), 1), 200)))
 
     async def get_settings(self, req):
         return self.json({"values": self.pool.settings.values, "min": 0.001, "max": 1e9})

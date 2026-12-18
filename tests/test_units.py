@@ -479,6 +479,25 @@ class Earned(unittest.TestCase):
         self.assertEqual(stats.summary(time.time())["earned"], {"pending": 100, "mature": 100})
 
 
+class BlockPages(unittest.TestCase):
+    def test_pages_newest_first(self):
+        stats = Stats(os.path.join(tempfile.mkdtemp(), "pool.json"))
+        w = stats.worker(ADDR + ".rig", ADDR)
+        for h in range(1, 138):
+            stats.block(w, h, "%064x" % h, 100, "pending", None)
+        self.assertEqual(stats.summary(time.time())["blocksTotal"], 137)
+        p1 = stats.blocks_page(1, 50)
+        self.assertEqual((p1["page"], p1["pages"], p1["total"], len(p1["blocks"])), (1, 3, 137, 50))
+        self.assertEqual(p1["blocks"][0]["height"], 137)
+        p3 = stats.blocks_page(3, 50)
+        self.assertEqual([b["height"] for b in p3["blocks"]], list(range(37, 0, -1)))
+        # Out of range pages are clamped
+        self.assertEqual(stats.blocks_page(99, 50)["page"], 3)
+        self.assertEqual(stats.blocks_page(0, 50)["page"], 1)
+        empty = Stats(os.path.join(tempfile.mkdtemp(), "pool.json")).blocks_page(1, 50)
+        self.assertEqual((empty["page"], empty["pages"], empty["blocks"]), (1, 1, []))
+
+
 class HistoryTests(unittest.TestCase):
     def test_series_and_reload(self):
         from chtapool.history import History

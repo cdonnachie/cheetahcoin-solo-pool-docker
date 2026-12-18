@@ -157,6 +157,14 @@ class Stats:
         if changed:
             self.save()
 
+    def blocks_page(self, page: int, size: int) -> dict:
+        """One page of found blocks, newest first; page 1 is the newest."""
+        total = len(self.blocks)
+        pages = max(1, -(-total // size))
+        page = min(max(1, page), pages)
+        start = (page - 1) * size
+        return {"blocks": self.blocks[start:start + size], "page": page, "pages": pages, "size": size, "total": total}
+
     def summary(self, now: float) -> dict:
         live = [w for w in self.workers.values() if w.connections > 0]
         recent = [w for w in self.workers.values() if w.connections == 0 and now - w.disconnected_at < 86400]
@@ -175,8 +183,10 @@ class Stats:
             "rejected": sum(w.rejected for w in self.workers.values()),
             "bestSinceBlock": self.best_since_block,
             "bestEver": self.best_ever,
-            # The list is cut to the latest 50; the count covers every block on the chain
+            # The list is cut to the latest 50 (older ones from /api/blocks); the count covers
+            # every block on the chain
             "blocks": self.blocks[:50],
+            "blocksTotal": len(self.blocks),
             "blocksFound": sum(b["status"] in ("pending", "mature") for b in self.blocks),
             "earned": {s: sum(b["value"] for b in self.blocks if b["status"] == s) for s in ("pending", "mature")},
             "started": int(self.started),
