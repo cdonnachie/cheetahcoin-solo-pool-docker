@@ -134,7 +134,7 @@ class Web:
         return self.json(self.pool.history.series(req.query.get("range", "24h")))
 
     async def timing(self, req):
-        return self.json(self.pool.templates.timing.summary())
+        return self.json({**self.pool.templates.timing.summary(), "tipSource": self.pool.templates.tip_source})
 
     async def blocks(self, req):
         def number(name, default):

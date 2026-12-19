@@ -13,7 +13,7 @@ from chtapool import difficulty as d  # noqa: E402
 from chtapool.settings import Settings  # noqa: E402
 from chtapool.stats import Stats  # noqa: E402
 from chtapool.stratum import Session, StratumError, StratumServer  # noqa: E402
-from chtapool.template import CHAIN_PARAMS, Job, Templates, in_burst  # noqa: E402
+from chtapool.template import CHAIN_PARAMS, ZMQ_GRACE, Job, Templates, in_burst  # noqa: E402
 
 
 def naive_root(leaves):
@@ -563,6 +563,48 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(last["best"], 500.0)
         self.assertEqual(last["net"], 9e6)
         self.assertGreater(last["other"], 0)
+
+
+class ZmqTrust(unittest.TestCase):
+    """The feed is relied on only after announcing a block before a tip check found it, and not
+    after a block it failed to announce within ZMQ_GRACE."""
+
+    def templates(self):
+        t = Templates(None, Settings(os.path.join(tempfile.mkdtemp(), "s.json"), 1.0))
+        t.zmq = True
+        return t
+
+    def test_unproven_until_first_push(self):
+        t = self.templates()
+        self.assertEqual(t.tip_source, "zmq-unproven")
+        t._zmq_found(False, 100.0, "a")  # a check found it first: no change while unproven
+        self.assertEqual(t.tip_source, "zmq-unproven")
+        t.tip_pushed("b", 200.0)
+        self.assertTrue(t._wake.is_set())
+        t._zmq_found(True, 200.001, "b")
+        self.assertEqual(t.tip_source, "zmq")
+
+    def test_missed_block_falls_back(self):
+        t = self.templates()
+        t._zmq_found(True, 100.0, "a")
+        t._zmq_found(False, 200.0, "b")  # found by a check first
+        t._zmq_check(200.0 + ZMQ_GRACE / 2)
+        self.assertTrue(t.zmq_trusted)  # still within the grace
+        t._zmq_check(200.0 + ZMQ_GRACE + 0.1)
+        self.assertFalse(t.zmq_trusted)
+        self.assertEqual(t.tip_source, "zmq-unproven")
+
+    def test_late_push_within_grace_keeps_trust(self):
+        t = self.templates()
+        t._zmq_found(True, 100.0, "a")
+        t._zmq_found(False, 200.0, "b")
+        t.tip_pushed("b", 200.5)
+        t._zmq_check(200.0 + ZMQ_GRACE + 1)
+        self.assertTrue(t.zmq_trusted)
+
+    def test_no_feed(self):
+        t = Templates(None, Settings(os.path.join(tempfile.mkdtemp(), "s.json"), 1.0))
+        self.assertEqual(t.tip_source, "poll")
 
 
 if __name__ == "__main__":

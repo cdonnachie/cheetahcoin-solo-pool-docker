@@ -39,6 +39,10 @@ FAST_POLL = 0.1
 BURST_TIPS = 4  # tip changes looked at
 BURST_GAP = 20  # average seconds between them that makes a burst
 INFO_EVERY = 5  # seconds between getblockchaininfo calls while the tip stands still
+# With a ZeroMQ feed that has proved itself, the tip checks are only a backstop. A block the feed
+# has not announced ZMQ_GRACE s after a check found it means the feed is not to be relied on.
+ZMQ_POLL = 5.0
+ZMQ_GRACE = 2.0
 
 
 def in_burst(tip_times, now: float) -> bool:
@@ -117,6 +121,11 @@ class Templates:
         self.error: str | None = None
         self.chain: dict = {}
         self._refresh = asyncio.Event()
+        self._wake = asyncio.Event()  # a refresh, or a block pushed over ZeroMQ
+        self.zmq = False  # a ZeroMQ feed is set up
+        self.zmq_trusted = False  # and has announced a block before a tip check found it
+        self._pushed = None  # (hash, time) of the last block the feed announced
+        self._unannounced = None  # (hash, time) of a block a check found first
         self._headers: dict = {}  # block hash -> header, for walking back
 
     def job(self, job_id: str) -> Job | None:
@@ -124,6 +133,33 @@ class Templates:
 
     def refresh_soon(self):
         self._refresh.set()
+        self._wake.set()
+
+    def tip_pushed(self, block_hash: str, at: float):
+        """A block announced over ZeroMQ: check the tip now."""
+        self._pushed = (block_hash, at)
+        if self._unannounced and self._unannounced[0] == block_hash:
+            self._unannounced = None  # late, but it came
+        self._wake.set()
+
+    def _zmq_found(self, pushed: bool, now: float, best: str):
+        """Judges the feed by who saw a new tip first."""
+        if pushed:
+            if not self.zmq_trusted:
+                log.info("ZeroMQ announced a new block first: checking the tip every %.0f s as a backstop", ZMQ_POLL)
+            self.zmq_trusted = True
+        elif self.zmq_trusted:
+            self._unannounced = (best, now)
+
+    def _zmq_check(self, now: float):
+        if self._unannounced and now - self._unannounced[1] > ZMQ_GRACE:
+            log.warning("ZeroMQ did not announce block %s: back to checking the tip every second", self._unannounced[0])
+            self.zmq_trusted = False
+            self._unannounced = None
+
+    @property
+    def tip_source(self) -> str:
+        return "zmq" if self.zmq_trusted else "zmq-unproven" if self.zmq else "poll"
 
     async def _header(self, block_hash: str) -> dict:
         h = self._headers.get(block_hash)
@@ -225,8 +261,8 @@ class Templates:
         self.timing.job_sent(job, time.time())
 
     async def run(self):
-        """Keeps a current job: a new one at each new block (checked every second, or every
-        FAST_POLL in a burst), the moment the cheetah rule applies, each ntime_roll seconds for
+        """Keeps a current job: a new one at each new block (announced over ZeroMQ, or checked
+        every second, every FAST_POLL in a burst), the moment the cheetah rule applies, each ntime_roll seconds for
         new transactions, and when asked."""
         last_job_at = 0.0
         last_info_at = 0.0
@@ -235,14 +271,20 @@ class Templates:
         burst = False
         last_check = None  # when the check before this one started
         while True:
+            self._wake.clear()
             try:
                 check = time.time()
                 best = await self.rpc.call("getbestblockhash")
                 now = time.time()
                 if best != best_seen:
+                    pushed = self._pushed if self._pushed and self._pushed[0] == best else None
                     if best_seen is not None:
                         tip_times.append(now)
-                        self.timing.tip_seen(best, now, now - (last_check or check), burst)
+                        # Noticed within: since the push, or since the check before this one
+                        gap = now - pushed[1] if pushed else now - (last_check or check)
+                        self.timing.tip_seen(best, now, gap, burst, "zmq" if pushed else "poll")
+                        if self.zmq:
+                            self._zmq_found(pushed is not None, now, best)
                     best_seen = best
                     last_info_at = 0.0
                 last_check = check
@@ -275,10 +317,14 @@ class Templates:
                 log.info("Blocks are coming every few seconds: checking the tip every %.1f s" if burst
                          else "Blocks have slowed: checking the tip every %.0f s",
                          FAST_POLL if burst else SLOW_POLL)
-            wait = FAST_POLL if burst else SLOW_POLL
+            if self.zmq:
+                self._zmq_check(time.time())
+            wait = ZMQ_POLL if self.zmq_trusted else FAST_POLL if burst else SLOW_POLL
+            if self._unannounced:
+                wait = min(wait, ZMQ_GRACE)
             if self.current and self.current.change_at:
                 wait = max(0.05, min(wait, self.current.change_at - time.time()))
             try:
-                await asyncio.wait_for(self._refresh.wait(), wait)
+                await asyncio.wait_for(self._wake.wait(), wait)
             except asyncio.TimeoutError:
                 pass

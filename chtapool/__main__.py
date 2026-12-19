@@ -14,6 +14,7 @@ from .stratum import StratumServer
 from .template import Templates
 from .timing import Timing
 from .web import Web
+from .zmqtip import TipFeed
 
 
 class Pool:
@@ -76,8 +77,18 @@ async def main():
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
-    tasks = [asyncio.create_task(t) for t in (pool.templates.run(), stratum.serve("0.0.0.0", stratum_port), watch_blocks(pool),
-                                              save_often(pool))]
+    jobs = [pool.templates.run(), stratum.serve("0.0.0.0", stratum_port), watch_blocks(pool), save_often(pool)]
+    # The node's zmqpubhashblock address, for example tcp://node:28536: new blocks reach the pool
+    # the moment the node has them instead of at the next tip check
+    zmq_url = env("ZMQ_URL", "")
+    if zmq_url:
+        pool.templates.zmq = True
+
+        async def feed():
+            if await TipFeed(zmq_url, pool.templates.tip_pushed).run() is False:
+                pool.templates.zmq = False
+        jobs.append(feed())
+    tasks = [asyncio.create_task(t) for t in jobs]
     await stop.wait()
     for t in tasks:
         t.cancel()

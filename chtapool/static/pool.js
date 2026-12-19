@@ -299,9 +299,16 @@
     ['Next block came', (g) => pair(g.lasted), 'From noticing a block to noticing the next: the time there was to win it'],
     ['Blocks found', (g) => (g.tips ? `${fmtInt(g.candidates)} found, ${fmtInt(g.accepted)} kept` : '–'), 'Blocks miners here found on these, and how many the node took as the new tip'],
   ];
+  const TIP_SOURCE = {
+    zmq: 'New blocks: the node announces each one over ZeroMQ the moment it has it.',
+    'zmq-unproven': 'New blocks: checked every second, or ten times a second in a burst, until the node’s ZeroMQ feed announces one first.',
+    poll: 'New blocks: checked every second, or ten times a second in a burst.',
+  };
+
   async function loadTiming() {
     let t;
     try { t = await getJson('api/timing'); } catch { return; }
+    $('tip-source').textContent = TIP_SOURCE[t.tipSource] || '';
     if (!t.burst.tips && !t.normal.tips) return;
     $('timing-rows').replaceChildren(...TIMING_ROWS.map(([label, f, title]) => {
       const tr = document.createElement('tr');

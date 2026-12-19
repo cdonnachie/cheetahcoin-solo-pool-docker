@@ -31,10 +31,11 @@ class Timing:
                 log.warning("Could not read %s (%s); starting with no timings", path, e)
 
     # --- events ---
-    def tip_seen(self, prev_hash: str, seen_at: float, gap: float, burst: bool):
-        """A new block on the node. Closes the record of the tip before."""
+    def tip_seen(self, prev_hash: str, seen_at: float, gap: float, burst: bool, via: str = "poll"):
+        """A new block on the node, found by a tip check or announced over ZeroMQ. Closes the
+        record of the tip before."""
         self._close(seen_at)
-        self.current = {"prev": prev_hash, "seen": seen_at, "gap": gap, "burst": burst, "height": None,
+        self.current = {"prev": prev_hash, "seen": seen_at, "gap": gap, "burst": burst, "via": via, "height": None,
                         "sent": None, "first": None, "firstBy": None, "workers": {}, "cand": None,
                         "candBy": None, "status": None, "lasted": None}
 
@@ -64,9 +65,10 @@ class Timing:
         r["lasted"] = now - r["seen"]
         self.records.append(r)
         ms = lambda s: "–" if s is None else f"{s * 1000:.0f} ms"
-        log.info("Tip %d%s: noticed within %s of the check before, job out +%s, first share +%s%s, "
+        via = "of the ZeroMQ push" if r.get("via") == "zmq" else "of the check before"
+        log.info("Tip %d%s: noticed within %s %s, job out +%s, first share +%s%s, "
                  "candidate %s, next tip after %s",
-                 r["height"], " (burst)" if r["burst"] else "", ms(r["gap"]), ms(r["sent"]), ms(r["first"]),
+                 r["height"], " (burst)" if r["burst"] else "", ms(r["gap"]), via, ms(r["sent"]), ms(r["first"]),
                  f" ({r['firstBy']})" if r["firstBy"] else "",
                  f"+{ms(r['cand'])} ({r['status']})" if r["cand"] is not None else "none", ms(r["lasted"]))
         self.current = None
