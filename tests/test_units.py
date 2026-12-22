@@ -296,8 +296,8 @@ class Shares(unittest.TestCase):
         cheetah_bits, _ = d.special_bits(d.era_for(5_300_000), MAIN_LIMIT)
         cheetah = self.job("1", target=d.compact_to_int(cheetah_bits), kind="cheetah")
         asyncio.run(s.send_job(cheetah))
-        self.assertEqual(s.sprint, 4000.0 / 200)
-        self.assertEqual(s.assigned(cheetah), 20.0)
+        self.assertEqual(s.sprint, 4000.0 / 2000)
+        self.assertEqual(s.assigned(cheetah), 2.0)
         # Never below the network's own (cheetah) difficulty
         s2 = self.session("00000002")
         s2.vardiff.difficulty = 0.1
@@ -308,17 +308,30 @@ class Shares(unittest.TestCase):
         asyncio.run(s.send_job(normal))
         self.assertIsNone(s.sprint)
         self.assertEqual(s.assigned(normal), 4000.0)
-        # The normal difficulty itself falls to single figures for hours: a sprint too, and the
-        # usual difficulty is still there when it rises
+        # The normal difficulty itself falls to single figures for hours: a sprint too, at the
+        # job's own difficulty once that is above the floor, and the usual difficulty is still
+        # there when it rises
         low = self.job("3", target=c.DIFF1 // 4)
         asyncio.run(s.send_job(low))
-        self.assertEqual(s.assigned(low), 20.0)
+        self.assertAlmostEqual(s.assigned(low), 4 * 0.9, places=6)
         self.assertEqual(s.vardiff.difficulty, 4000.0)
         asyncio.run(s.keepalive())
         self.assertEqual(s.vardiff.difficulty, 4000.0)
         asyncio.run(s.send_job(normal))
         self.assertEqual((s.sprint, s.assigned(normal)), (None, 4000.0))
 
+
+    def test_sprint_logs_what_the_miner_sent(self):
+        """A miner that never sends shares down to its sprint difficulty shows in the log."""
+        s = self.session()
+        s.vardiff.difficulty = 4000.0
+        asyncio.run(s.send_job(self.job("1", target=c.DIFF1 // 4)))
+        with self.assertRaises(StratumError):
+            self.submit(s, "1", "00000000")  # far below the sprint difficulty: refused, but counted
+        with self.assertLogs("stratum", "INFO") as logs:
+            asyncio.run(s.send_job(self.job("2", target=d.compact_to_int(0x1B0404CB))))
+        self.assertTrue(any("sprint at difficulty 3.6: 1 shares, lowest" in m for m in logs.output), logs.output)
+        self.assertEqual((s.sprint_shares, s.sprint_low), (0, None))
 
 class FakeChainRpc:
     """A node with a short chain: block i has time T0 + 300 i and normal bits, block 7 cheetah."""

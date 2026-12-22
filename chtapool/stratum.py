@@ -25,9 +25,10 @@ MAX_LINE = 16384
 MAX_CONNECTIONS = 256
 # Version bits a miner may roll (BIP320's range)
 VERSION_MASK = 0x1FFFE000
-# A sprint share difficulty is the miner's usual one divided by this: at a share every 20 s,
-# one every 0.1 s, so a block-winning hash waits about that long to be sent
-SPRINT_DIVISOR = 200
+# The lowest sprint share difficulty is the miner's usual one divided by this: at a share every
+# 20 s, one every 10 ms. Lower would flood the pool on cheetah jobs (difficulty 0.002); above
+# it, a sprint is the job's own difficulty, so no block-winning hash is held back.
+SPRINT_DIVISOR = 2000
 
 
 class StratumError(Exception):
@@ -45,6 +46,7 @@ class Session:
         self.worker = None
         self.vardiff: VarDiff | None = None
         self.sprint: float | None = None  # share difficulty while the current job is easy
+        self.sprint_shares, self.sprint_low = 0, None  # shares sent at this sprint, lowest difficulty
         self.version_mask = 0
         self.software = ""
         self.submitted: deque = deque(maxlen=500)
@@ -85,13 +87,23 @@ class Session:
             vd = self.vardiff.difficulty
             sprint = max(job.network_diff * 0.9, vd / SPRINT_DIVISOR)
             if sprint != self.sprint:
+                self.log_sprint()
                 self.sprint = sprint
                 await self.set_difficulty(sprint)
         elif self.sprint is not None:
+            self.log_sprint()
             self.sprint = None
             await self.set_difficulty(self.vardiff.difficulty)
         await self.notify("mining.notify", job.notify_params(self.script))
         self.last_activity = time.time()
+
+    def log_sprint(self):
+        """Whether the miner sent shares down to the sprint difficulty it was given: a miner
+        whose firmware has a higher floor holds back block-winning hashes."""
+        if self.sprint is not None and self.sprint_shares:
+            log.info("%s sprint at difficulty %.4g: %d shares, lowest %.4g", self.worker.name, self.sprint,
+                     self.sprint_shares, self.sprint_low)
+        self.sprint_shares, self.sprint_low = 0, None
 
     def close(self):
         if not self.closed:
@@ -260,6 +272,9 @@ class Session:
                 raise StratumError(20, "Malformed version bits")
 
         header, coinbase, h, value, share_diff = self._check(job, en2, nonce_le, version)
+        if self.sprint is not None and self.easy(job):
+            self.sprint_shares += 1
+            self.sprint_low = share_diff if self.sprint_low is None else min(self.sprint_low, share_diff)
         is_block = value <= job.target
         if not is_block and share_diff < assigned * 0.99:
             self.pool.stats.share(self.worker, assigned, share_diff, False, job.height, job.normal_diff)
