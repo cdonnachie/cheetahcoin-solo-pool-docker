@@ -125,16 +125,23 @@ def kind(tip: Tip, bits: int) -> str:
     return "cheetah" if bits == cheetah else "spike" if bits == spike else "normal"
 
 
-def choose_ntime(tip: Tip, now: int, earliest: int, latest: int) -> int:
+def choose_ntime(tip: Tip, now: int, earliest: int, latest: int, ceiling: int = 0) -> int:
     """The timestamp for a job made at `now`: `now` itself unless that is a spike, in which case
     the nearest earlier second that is not, no earlier than `earliest` (the node's mintime).
-    `latest` is an upper bound the caller allows (for an early cheetah block); 0 for none."""
+    `latest` is an upper bound the caller allows (for an early cheetah block); 0 for none.
+
+    When no earlier second will do, the nearest later one up to `ceiling` (0 for none). Other
+    miners stamp blocks up to 30 s ahead, so in a reset the node's mintime is often past our
+    clock and the only allowed second can be a spike, work no miner can finish."""
     ntime = max(now, earliest)
     if latest and latest > ntime:
         ntime = latest
     if kind(tip, bits_for(tip, ntime)) != "spike":
         return ntime
     for t in range(ntime - 1, earliest - 1, -1):
+        if kind(tip, bits_for(tip, t)) != "spike":
+            return t
+    for t in range(ntime + 1, ceiling + 1):
         if kind(tip, bits_for(tip, t)) != "spike":
             return t
     return ntime

@@ -204,11 +204,20 @@ class Templates:
             boundary = d.next_change(tip, now)
             if boundary is not None and early and now >= boundary - early:
                 latest = boundary
-            ntime = d.choose_ntime(tip, now, t["mintime"], latest)
+            # Nodes take a block up to FUTURE_LIMIT seconds ahead of their clock, and in a reset
+            # the others' timestamps run that far ahead, so the node's mintime can be too
+            ceiling = now + FUTURE_LIMIT
+            ntime = d.choose_ntime(tip, now, t["mintime"], latest, ceiling)
             bits = d.bits_for(tip, ntime)
             change = d.next_change(tip, ntime)
             if change is not None:
                 change -= early
+            if d.kind(tip, bits) == "spike":
+                # Every second from mintime to the ceiling is a spike: try again when the
+                # clock has moved the ceiling on
+                log.info("Height %d: every allowed timestamp from %d to %d is a spike", tip.height + 1,
+                         t["mintime"], ceiling)
+                change = now + 1
             return (ntime, format(bits, "08x"), d.kind(tip, bits),
                     d.compact_to_int(tip.last_normal_bits), change)
         except d.UnknownEra as e:

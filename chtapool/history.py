@@ -1,4 +1,5 @@
 """Five-minute totals per worker for the Charts tab, kept for 7 days in a JSON file."""
+import asyncio
 import json
 import logging
 import os
@@ -49,20 +50,32 @@ class History:
         else:
             w[2] += 1
 
-    def save(self):
+    def _prepare(self) -> dict:
         now = time.time()
         cutoff = now - KEEP - STEP
         self.steps = {t: s for t, s in self.steps.items() if t >= cutoff}
         # A crash loses at most the time since the last save from the current run
         self.runs[-1][1] = now
         self.runs = [r for r in self.runs[:-1] if r[1] >= cutoff] + self.runs[-1:]
+        # Copies, so another thread can write them while shares keep coming in
+        return {"runs": [list(r) for r in self.runs],
+                "steps": {t: {"net": s["net"], "w": {k: list(v) for k, v in s["w"].items()}}
+                          for t, s in self.steps.items()}}
+
+    def _write(self, data: dict):
         tmp = self.path + ".tmp"
         try:
             with open(tmp, "w") as f:
-                json.dump({"runs": self.runs, "steps": self.steps}, f, separators=(",", ":"))
+                json.dump(data, f, separators=(",", ":"))
             os.replace(tmp, self.path)
         except OSError as e:
             log.warning("Could not save %s: %s", self.path, e)
+
+    def save(self):
+        self._write(self._prepare())
+
+    async def save_async(self):
+        await asyncio.to_thread(self._write, self._prepare())
 
     def series(self, range_name: str) -> dict:
         span, bucket = RANGES.get(range_name, RANGES["24h"])

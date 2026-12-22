@@ -1,8 +1,10 @@
 """What the page shows: workers, shares, best shares and blocks found. Blocks and best shares are
 kept in a JSON file; the rest starts again with the pool."""
+import asyncio
 import json
 import logging
 import os
+import threading
 import time
 from collections import deque
 
@@ -12,6 +14,7 @@ HASHRATE_WINDOW = 600  # seconds of shares behind the hashrate shown
 # A miner back within this many seconds (a Wi-Fi drop, a pool restart) keeps its active time
 RECONNECT_GRACE = 300
 MATURITY = 100  # confirmations before a coinbase can be spent
+SAVE_DELAY = 2.0  # seconds a save waits for more changes; writing stalls nothing either way
 ON_CHAIN = ("pending", "mature")
 
 
@@ -55,6 +58,8 @@ class Stats:
         self.blocks: list[dict] = []
         self.best_since_block: dict | None = None
         self.best_ever: dict | None = None
+        self._save_pending = False
+        self._write_lock = threading.Lock()
         self._load()
 
     def _load(self):
@@ -77,20 +82,50 @@ class Stats:
         except (ValueError, OSError) as e:
             log.warning("Could not read %s (%s); starting with no history", self.path, e)
 
-    def save(self):
+    def _snapshot(self) -> dict:
+        """The file's contents, copied on the event loop so another thread can write them."""
+        now = time.time()
+        return {"blocks": [dict(b) for b in self.blocks], "best_since_block": self.best_since_block,
+                "best_ever": self.best_ever, "workers": [{
+                    "name": w.name, "address": w.address, "software": w.software, "accepted": w.accepted,
+                    "rejected": w.rejected, "best": w.best, "firstSeen": w.first_seen, "lastShare": w.last_share,
+                    "disconnectedAt": w.disconnected_at or None, "savedAt": now, "upSince": w.up_since,
+                } for w in self.workers.values() if w.connections or now - w.disconnected_at < 7 * 86400]}
+
+    def _write(self, data: dict):
         tmp = self.path + ".tmp"
+        with self._write_lock:
+            try:
+                with open(tmp, "w") as f:
+                    json.dump(data, f)
+                os.replace(tmp, self.path)
+            except OSError as e:
+                log.warning("Could not save %s: %s", self.path, e)
+
+    def save(self):
+        """Writes the file now (at shutdown, and in tests)."""
+        self._write(self._snapshot())
+
+    async def save_async(self):
+        """Writes the file on another thread: with a long block list the write takes tens of
+        milliseconds, which on the event loop would hold up the next job in a reset."""
+        await asyncio.to_thread(self._write, self._snapshot())
+
+    def save_soon(self):
+        """A save a moment from now, off the event loop; changes until then go in the same one."""
         try:
-            with open(tmp, "w") as f:
-                now = time.time()
-                json.dump({"blocks": self.blocks, "best_since_block": self.best_since_block,
-                           "best_ever": self.best_ever, "workers": [{
-                               "name": w.name, "address": w.address, "software": w.software, "accepted": w.accepted,
-                               "rejected": w.rejected, "best": w.best, "firstSeen": w.first_seen, "lastShare": w.last_share,
-                               "disconnectedAt": w.disconnected_at or None, "savedAt": now, "upSince": w.up_since,
-                           } for w in self.workers.values() if w.connections or now - w.disconnected_at < 7 * 86400]}, f)
-            os.replace(tmp, self.path)
-        except OSError as e:
-            log.warning("Could not save %s: %s", self.path, e)
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self.save()
+            return
+        if self._save_pending:
+            return
+        self._save_pending = True
+
+        def start():
+            self._save_pending = False
+            loop.create_task(self.save_async())
+        loop.call_later(SAVE_DELAY, start)
 
     def worker(self, name: str, address: str) -> Worker:
         w = self.workers.get(name)
@@ -118,7 +153,7 @@ class Stats:
             self.best_ever = record
             changed = True
         if changed:
-            self.save()
+            self.save_soon()
 
     def block(self, w: Worker, height: int, block_hash: str, value: int, status: str, reason: str | None):
         """status: pending (on the chain, maturing), stale (valid, off the chain) or rejected."""
@@ -129,7 +164,7 @@ class Stats:
         })
         if status == "pending":
             self.best_since_block = None
-        self.save()
+        self.save_soon()
 
     async def check_blocks(self, rpc, tip: int):
         """Follows found blocks until they mature or leave the chain."""
@@ -138,6 +173,9 @@ class Stats:
             if b["status"] not in ("pending", "stale"):
                 continue
             if b["height"] > tip:
+                continue
+            if b["status"] == "stale" and tip - b["height"] >= MATURITY:
+                # The chain has built far past it; it will not come back
                 continue
             try:
                 at_height = await rpc.call("getblockhash", b["height"])
@@ -156,7 +194,7 @@ class Stats:
             if confirmations >= MATURITY:
                 b["status"], changed = "mature", True
         if changed:
-            self.save()
+            self.save_soon()
 
     def blocks_page(self, page: int, size: int, show: str = "all") -> dict:
         """One page of found blocks, newest first; page 1 is the newest. show is "chain"

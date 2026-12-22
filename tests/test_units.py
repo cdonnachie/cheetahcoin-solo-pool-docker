@@ -135,11 +135,31 @@ class Difficulty(unittest.TestCase):
             self.assertLess(now - ntime, 30)
 
     def test_choose_respects_mintime(self):
-        tip = main_tip()
-        # With no earlier second allowed, a spike second stays (the node would refuse earlier)
-        spikes = [t for t in range(T - 1, T + 2) if spike_by_rule(tip, t) == "spike"]
-        if spikes:
-            self.assertEqual(d.choose_ntime(tip, spikes[0], earliest=spikes[0], latest=0), spikes[0])
+        # A tip whose own second is a spike, with mintime there and our clock 20 s behind it
+        # (other miners stamp blocks ahead): no earlier second is allowed
+        tip = next(t for t in (main_tip(5_300_000 + i) for i in range(40)) if spike_by_rule(t, T) == "spike")
+        # With no room ahead, the spike second stays (the node would refuse an earlier one)
+        self.assertEqual(d.choose_ntime(tip, T - 20, earliest=T, latest=0), T)
+        # With room ahead, the nearest later second that is not a spike
+        ntime = d.choose_ntime(tip, T - 20, earliest=T, latest=0, ceiling=T - 20 + 26)
+        self.assertGreater(ntime, T)
+        self.assertNotEqual(spike_by_rule(tip, ntime), "spike")
+        self.assertTrue(all(spike_by_rule(tip, t) == "spike" for t in range(T, ntime)))
+        # An earlier second, where one is allowed, still comes first
+        earlier = d.choose_ntime(tip, T, earliest=T - 100, latest=0, ceiling=T + 26)
+        self.assertLess(earlier, T)
+
+    def test_reset_with_miners_ahead_of_the_clock(self):
+        # As in the 4096 period of the 2026-12-22 reset: blocks 1 to 2 s apart, stamped up to
+        # 30 s ahead of the pool's clock, mintime just under the tip's time
+        spikes = 0
+        for i in range(500):
+            tip = main_tip(5_345_500 + i)
+            now = T - 25
+            ntime = d.choose_ntime(tip, now, earliest=T - 1, latest=0, ceiling=now + 30)
+            spikes += spike_by_rule(tip, ntime) == "spike"
+            self.assertLessEqual(ntime, now + 30)
+        self.assertEqual(spikes, 0)
 
     def test_early_cheetah(self):
         tip = main_tip()
@@ -490,6 +510,40 @@ class Earned(unittest.TestCase):
         stats.blocks[-1]["status"] = "mature"  # newest first: the last is the first pending
         stats.blocks.append({**stats.blocks[-1], "status": "orphaned"})
         self.assertEqual(stats.summary(time.time())["earned"], {"pending": 100, "mature": 100})
+
+
+class Saving(unittest.TestCase):
+    def test_saves_off_the_event_loop(self):
+        import chtapool.stats as stats_mod
+        path = os.path.join(tempfile.mkdtemp(), "pool.json")
+        stats = Stats(path)
+        w = stats.worker(ADDR + ".rig", ADDR)
+        old_delay, stats_mod.SAVE_DELAY = stats_mod.SAVE_DELAY, 0.05
+
+        async def run():
+            stats.block(w, 10, "aa", 100, "pending", None)
+            stats.block(w, 11, "bb", 100, "pending", None)  # the same save as the first
+            self.assertFalse(os.path.exists(path))  # nothing written on the loop
+            await asyncio.sleep(0.3)
+        try:
+            asyncio.run(run())
+        finally:
+            stats_mod.SAVE_DELAY = old_delay
+        self.assertEqual([b["height"] for b in Stats(path).blocks], [11, 10])
+
+    def test_old_stale_blocks_are_not_checked(self):
+        stats = Stats(os.path.join(tempfile.mkdtemp(), "pool.json"))
+        w = stats.worker(ADDR + ".rig", ADDR)
+        stats.block(w, 1000, "aa", 100, "stale", "x")
+        stats.block(w, 1150, "bb", 100, "stale", "x")
+        asked = []
+
+        class Rpc:
+            async def call(self, method, height):
+                asked.append(height)
+                return "cc"
+        asyncio.run(stats.check_blocks(Rpc(), 1200))
+        self.assertEqual(asked, [1150])
 
 
 class TimingTests(unittest.TestCase):

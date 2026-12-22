@@ -40,9 +40,9 @@ async def save_often(pool):
     """Worker totals, chart history and reaction times, written every 5 minutes."""
     while True:
         await asyncio.sleep(300)
-        pool.stats.save()
-        pool.history.save()
-        pool.timing.save()
+        await pool.stats.save_async()
+        await pool.history.save_async()
+        await pool.timing.save_async()
 
 
 async def main():

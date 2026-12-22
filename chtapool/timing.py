@@ -4,6 +4,7 @@ finds one in milliseconds, so this is the whole race.
 
 The node gives no time for when it received a block, so each tip is timed from when the pool
 noticed it; "gap" is the time since the check before, which bounds how late that was."""
+import asyncio
 import json
 import logging
 import os
@@ -73,16 +74,23 @@ class Timing:
                  f"+{ms(r['cand'])} ({r['status']})" if r["cand"] is not None else "none", ms(r["lasted"]))
         self.current = None
 
-    def save(self):
-        if not self.path:
-            return
+    def _write(self, tips: list):
         tmp = self.path + ".tmp"
         try:
             with open(tmp, "w") as f:
-                json.dump({"tips": list(self.records)}, f, separators=(",", ":"))
+                json.dump({"tips": tips}, f, separators=(",", ":"))
             os.replace(tmp, self.path)
         except OSError as e:
             log.warning("Could not save %s: %s", self.path, e)
+
+    def save(self):
+        if self.path:
+            self._write(list(self.records))
+
+    async def save_async(self):
+        """Closed records do not change, so another thread can write them."""
+        if self.path:
+            await asyncio.to_thread(self._write, list(self.records))
 
     # --- summary for the page ---
     def summary(self) -> dict:
