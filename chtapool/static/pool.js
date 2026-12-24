@@ -57,7 +57,7 @@
     if (title) td.title = title;
     return td;
   }
-  const EXPLORER_BLOCK = 'http://chtaexplorer.mooo.com:3002/block/';
+  const EXPLORER_BLOCK = 'https://chta.explorerhub.net/block/?blockhash=';
   function linkCell(text, cls, href) {
     const td = cell('', cls, text);
     const a = document.createElement('a');
