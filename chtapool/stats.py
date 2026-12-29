@@ -44,6 +44,8 @@ class Worker:
     def connected(self, now: float):
         if self.connections == 0:
             self.active_since = now
+            # A new run: shares from before it would be divided by its short span
+            self.window.clear()
             if not self.disconnected_at or now - self.disconnected_at > RECONNECT_GRACE:
                 self.up_since = now
         self.connections += 1
