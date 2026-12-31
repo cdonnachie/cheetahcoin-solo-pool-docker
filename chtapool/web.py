@@ -115,6 +115,7 @@ class Web:
             # The block being mined is a retarget, and it starts from cheetah work: difficulty 1
             "resetting": bool(job and job.height % interval == 0 and abs(job.normal_diff - 1) < 1e-3),
             "name": p.settings.values["name"],
+            "hashrateAverages": {f"{s // 3600}h": v for s, v in p.history.averages().items()},
             **summary,
         })
 

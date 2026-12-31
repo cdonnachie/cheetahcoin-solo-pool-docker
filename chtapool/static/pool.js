@@ -107,6 +107,8 @@
     else setPill('ok', 'Mining');
 
     $('hashrate').textContent = fmtHash(s.hashrate);
+    const avg = s.hashrateAverages || {};
+    $('hash-avg').textContent = ['1h', '6h', '24h'].filter((k) => avg[k]).map((k) => `${k} ${fmtHash(avg[k])}`).join(' · ');
     $('workers').textContent = fmtInt(online.length);
     const total = s.accepted + s.rejected;
     $('shares').textContent = total ? `${fmtCount(s.accepted)} shares · ${((s.rejected / total) * 100).toFixed(1)}% rejected` : 'no shares yet';
