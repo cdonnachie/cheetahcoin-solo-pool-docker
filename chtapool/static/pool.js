@@ -169,10 +169,21 @@
         cell(fmtCount(w.rejected), 'num', countTitle(w.rejected, totalsSince)),
         cell(fmtDiff(w.best), 'num mono', totalsSince),
         cell(fmtAgo(w.lastShare), 'num'),
+        cell(fmtInt(w.blocks || 0), 'num'),
       );
       return tr;
     });
     if (rows.length) $('worker-rows').replaceChildren(...rows);
+
+    const byWorker = s.blocksByWorker || [];
+    $('by-worker').hidden = !byWorker.length;
+    $('by-worker-rows').replaceChildren(...byWorker.map((r) => {
+      const tr = document.createElement('tr');
+      tr.append(cell(shortWorker(r.worker), 'small', r.address));
+      for (const k of ['1h', '6h', '12h', '24h', '7d', 'all']) tr.append(cell(r.counts[k] ? fmtInt(r.counts[k]) : '–', 'num'));
+      tr.append(cell(fmtChta(r.earned), 'num'), cell(fmtAgo(r.last), 'num'));
+      return tr;
+    }));
 
     // Only blocks on the chain are news; a stale or rejected one is not worth a party
     if (party) party.check(s.blocks.filter((b) => b.status === 'pending' || b.status === 'mature'));

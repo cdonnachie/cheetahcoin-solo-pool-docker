@@ -511,6 +511,21 @@ class Earned(unittest.TestCase):
         stats.blocks.append({**stats.blocks[-1], "status": "orphaned"})
         self.assertEqual(stats.summary(time.time())["earned"], {"pending": 100, "mature": 100})
 
+    def test_blocks_by_worker(self):
+        stats = Stats(os.path.join(tempfile.mkdtemp(), "pool.json"))
+        a, b = stats.worker(ADDR + ".a", ADDR), stats.worker(ADDR + ".b", ADDR)
+        a.connections = b.connections = 1
+        for h, (w, status) in enumerate([(a, "mature"), (a, "pending"), (b, "mature"), (b, "stale"), (a, "orphaned")]):
+            stats.block(w, h, "%064x" % h, 100, status, None)
+        stats.blocks[-1]["time"] -= 2 * 86400  # the first block found, two days ago
+        now = stats.blocks[0]["time"]
+        rows = stats.blocks_by_worker(now)
+        self.assertEqual([r["worker"] for r in rows], [ADDR + ".a", ADDR + ".b"])
+        self.assertEqual(rows[0]["counts"], {"1h": 1, "6h": 1, "12h": 1, "24h": 1, "7d": 2, "all": 2})
+        self.assertEqual((rows[0]["earned"], rows[1]["counts"]["all"]), (200, 1))
+        self.assertEqual({w["name"]: w["blocks"] for w in stats.summary(now)["workers"]}, {ADDR + ".a": 2, ADDR + ".b": 1})
+
+
 
 class Saving(unittest.TestCase):
     def test_saves_off_the_event_loop(self):
